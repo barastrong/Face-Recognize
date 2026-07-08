@@ -1,6 +1,6 @@
 import os, pickle, json
 from pathlib import Path
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 
 import numpy as np
 import cv2
@@ -316,20 +316,38 @@ def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
         nip_val  = k_row[0]
         nama_val = k_row[1]
 
+        # ── Tentukan window pencarian sesi terbuka ─────────────────────────
+        # Default: cari sesi terbuka dari hari ini atau H-1 (untuk shift yang
+        # melewati tengah malam). Kalau shift_id diketahui dan memang
+        # melewati_tengah_malam, window H-1 sudah cukup aman; kalau tidak
+        # diketahui, tetap kita longgarkan ke H-1 supaya shift malam yang
+        # belum di-assign shift_id pun tidak tersangkut.
+        batas_awal = tanggal - timedelta(days=1)
+
         if tipe == "masuk":
+            # Cek: apakah karyawan masih punya sesi terbuka (belum checkout)
+            # dari kemarin/hari ini? Kalau ada, jangan buat sesi masuk baru --
+            # supaya tidak dobel record untuk shift malam yang belum checkout.
             cur.execute(
-                "SELECT id FROM absensi WHERE karyawan_id = %s AND tanggal = %s "
-                "AND check_out IS NULL",
-                (karyawan_id, tanggal)
+                "SELECT id, tanggal, check_in FROM absensi "
+                "WHERE karyawan_id = %s AND check_out IS NULL "
+                "AND tanggal >= %s ORDER BY id DESC LIMIT 1",
+                (karyawan_id, batas_awal)
             )
-            if cur.fetchone():
+            open_row = cur.fetchone()
+            if open_row:
                 _append_audit_log("absensi", {**log_payload,
                     "status": "error",
-                    "reason": "sudah absen masuk hari ini",
+                    "reason": "masih ada sesi belum checkout",
+                    "sesi_tanggal": str(open_row[1]),
+                    "sesi_check_in": str(open_row[2]),
                     "nip": nip_val,
                     "nama": nama_val,
                 })
-                return {"success": False, "msg": f"{nama} sudah absen masuk hari ini"}
+                return {"success": False,
+                        "msg": f"{nama} masih memiliki sesi absen yang belum checkout "
+                               f"(masuk {open_row[2].strftime('%d/%m %H:%M')}). "
+                               f"Lakukan absen pulang terlebih dahulu."}
 
             cur.execute(
                 "INSERT INTO absensi "
@@ -350,10 +368,14 @@ def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
             return {"success": True, "msg": f"Absen masuk berhasil: {nama} pukul {waktu_str}"}
 
         else:  # pulang
+            # Cari sesi terbuka milik karyawan ini, tanpa syarat tanggal harus
+            # persis "hari ini" -- supaya shift malam yang check-in kemarin
+            # tetap ketemu saat check-out lewat tengah malam.
             cur.execute(
-                "SELECT id FROM absensi WHERE karyawan_id = %s AND tanggal = %s "
-                "AND check_out IS NULL ORDER BY id DESC LIMIT 1",
-                (karyawan_id, tanggal)
+                "SELECT id, tanggal, check_in FROM absensi "
+                "WHERE karyawan_id = %s AND check_out IS NULL "
+                "AND tanggal >= %s ORDER BY id DESC LIMIT 1",
+                (karyawan_id, batas_awal)
             )
             row = cur.fetchone()
             if not row:
@@ -365,12 +387,22 @@ def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
                 })
                 return {"success": False, "msg": f"{nama} belum absen masuk hari ini"}
 
+            absensi_id, tgl_masuk, check_in_time = row
+
+            # Validasi tambahan: kalau check_in lebih dari 24 jam lalu,
+            # kemungkinan ini sesi basi yang lupa di-checkout -- tetap
+            # diizinkan checkout tapi ditandai di log untuk audit.
+            durasi_jam = (now - check_in_time).total_seconds() / 3600
+            catatan_anomali = None
+            if durasi_jam > 20:
+                catatan_anomali = f"Durasi checkout {durasi_jam:.1f} jam (kemungkinan lupa checkout sebelumnya)"
+
             cur.execute(
                 "UPDATE absensi "
                 "SET check_out = %s, confidence_out = %s, waktu = %s, "
                 "    confidence = %s, location = %s "
                 "WHERE id = %s",
-                (now, confidence, now, confidence, location, row[0])
+                (now, confidence, now, confidence, location, absensi_id)
             )
             conn.commit()
             _append_audit_log("absensi", {**log_payload,
@@ -378,6 +410,9 @@ def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
                 "action": "pulang",
                 "nip": nip_val,
                 "nama": nama_val,
+                "sesi_tanggal_masuk": str(tgl_masuk),
+                "durasi_jam": round(durasi_jam, 2),
+                "anomali": catatan_anomali,
                 "message": f"Absen pulang berhasil: {nama} pukul {waktu_str}",
             })
             return {"success": True, "msg": f"Absen pulang berhasil: {nama} pukul {waktu_str}"}
@@ -392,6 +427,7 @@ def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
     finally:
         cur.close()
         conn.close()
+
 
 def get_absensi_hari_ini():
     tanggal = date.today()
@@ -1343,6 +1379,10 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
         for i, (kid, d) in enumerate(sorted(kar_map.items(), key=lambda x: x[1]['nama'])):
             gaji_harian  = gaji_map.get(kid, 0)
             lembur_jam   = round(ot_per_kar.get(kid, 0), 2)
+            # Format lembur: "4j 30m" bukan decimal
+            _lj_total_menit = int(lembur_jam * 60)
+            _lj_jam, _lj_menit = divmod(_lj_total_menit, 60)
+            lembur_fmt = f"{_lj_jam}j {_lj_menit}m" if _lj_total_menit > 0 else "0j 0m"
             rate_lembur  = lembur_map.get(d['divisi_id'], list(lembur_map.values())[0] if lembur_map else 0)
 
             izin_sakit_count = izin_map.get(kid, 0)
@@ -1364,6 +1404,7 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
                 'lupa_absen':       d['lupa_absen'],
                 'terlambat':        d['terlambat'],
                 'lembur_jam':       lembur_jam,
+                'lembur_fmt':       lembur_fmt,
                 'gaji_kotor':       gaji_kotor,
                 'potongan_lupa':    p_lupa_absen,
                 'potongan_terlambat': p_terlambat,

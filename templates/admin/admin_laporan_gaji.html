@@ -127,7 +127,7 @@
               <span class="status-badge badge-lambat" style="background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25);">{{ d.terlambat }}</span>
             {% else %}<span class="td-muted">0</span>{% endif %}
           </td>
-          <td class="td-num td-muted">{{ d.lembur_jam }}</td>
+          <td class="td-num td-muted">{{ d.lembur_fmt }}</td>
           <td class="td-rp"><strong>Rp {{ "{:,.0f}".format(d.gaji_kotor) }}</strong></td>
           <td class="td-rp td-muted">{% if d.potongan_lupa %}<span style="color:var(--red);">-Rp {{ "{:,.0f}".format(d.potongan_lupa) }}</span>{% else %}–{% endif %}</td>
           <td class="td-rp td-muted">{% if d.potongan_terlambat %}<span style="color:var(--red);">-Rp {{ "{:,.0f}".format(d.potongan_terlambat) }}</span>{% else %}–{% endif %}</td>
