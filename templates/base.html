@@ -692,7 +692,6 @@
     }
 
     .form-input[type="date"]::-webkit-calendar-picker-indicator {
-      filter: invert(1);
       opacity: .7;
       cursor: pointer;
     }
@@ -871,6 +870,10 @@
       <a href="{{ url_for('admin_gaji') }}"
         class="nav-link {% if request.endpoint == 'admin_gaji' %}active{% endif %}" onclick="closeSidebar()">
         <span class="nav-icon"><i class="bi bi-cash-stack"></i></span> Gaji Pokok
+      </a>
+      <a href="{{ url_for('admin_bonus') }}"
+        class="nav-link {% if request.endpoint == 'admin_bonus' %}active{% endif %}" onclick="closeSidebar()">
+        <span class="nav-icon"><i class="bi bi-gift"></i></span> Bonus Bulanan
       </a>
       <a href="{{ url_for('admin_izin_sakit') }}"
         class="nav-link {% if request.endpoint in ['admin_izin_sakit'] %}active{% endif %}" onclick="closeSidebar()">

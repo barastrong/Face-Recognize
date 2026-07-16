@@ -3,7 +3,7 @@
 {% block title_short %}<i class="bi bi-receipt me-1"></i> Laporan Gaji{% endblock %}
 {% block content %}
 <style>
-  .form-input[type="date"]::-webkit-calendar-picker-indicator { filter:invert(1); opacity:.7; cursor:pointer; }
+  .form-input[type="date"]::-webkit-calendar-picker-indicator { opacity:.7; cursor:pointer; }
   .th-group { background:rgba(79,70,229,.06); font-size:.68rem; text-align:center; }
   .td-rp { font-variant-numeric:tabular-nums; white-space:nowrap; }
   .td-num { text-align:right; }
@@ -91,6 +91,7 @@
       <thead>
         <tr>
           <th rowspan="2" style="vertical-align:middle;">No</th>
+          <th rowspan="2" style="vertical-align:middle;">Link PDF</th>
           <th rowspan="2" style="vertical-align:middle;">Nama Karyawan</th>
           <th rowspan="2" style="vertical-align:middle;">Divisi/Jabatan</th>
           <th rowspan="2" style="vertical-align:middle;">Gaji Pokok/Hari</th>
@@ -99,6 +100,7 @@
           <th rowspan="2" style="vertical-align:middle;">Gaji Kotor</th>
           <th class="th-group" colspan="2">Potongan</th>
           <th rowspan="2" style="vertical-align:middle;">Lembur</th>
+          <th rowspan="2" style="vertical-align:middle;">Bonus Bulanan</th>
           <th rowspan="2" style="vertical-align:middle;color:var(--green);">Total Terima</th>
         </tr>
         <tr>
@@ -113,6 +115,12 @@
         {% for d in data %}
         <tr>
           <td class="td-muted">{{ d.no }}</td>
+          <td>
+            <a href="{{ url_for('admin_slip_gaji_pdf', karyawan_id=d.karyawan_id, dari=tgl_awal, sampai=tgl_akhir) }}"
+               class="btn-ghost" style="white-space:nowrap;">
+              <i class="bi bi-file-earmark-pdf"></i> Download PDF
+            </a>
+          </td>
           <td><strong>{{ d.nama }}</strong><br><span class="td-muted" style="font-size:.74rem;">{{ d.nip }}</span></td>
           <td class="td-muted">{{ d.divisi }}</td>
           <td class="td-rp">Rp {{ "{:,.0f}".format(d.gaji_harian) }}</td>
@@ -132,6 +140,7 @@
           <td class="td-rp td-muted">{% if d.potongan_lupa %}<span style="color:var(--red);">-Rp {{ "{:,.0f}".format(d.potongan_lupa) }}</span>{% else %}–{% endif %}</td>
           <td class="td-rp td-muted">{% if d.potongan_terlambat %}<span style="color:var(--red);">-Rp {{ "{:,.0f}".format(d.potongan_terlambat) }}</span>{% else %}–{% endif %}</td>
           <td class="td-rp">{% if d.bonus_lembur %}<span style="color:var(--green);">+Rp {{ "{:,.0f}".format(d.bonus_lembur) }}</span>{% else %}–{% endif %}</td>
+          <td class="td-rp">{% if d.bonus_bulanan %}<span style="color:var(--green);">+Rp {{ "{:,.0f}".format(d.bonus_bulanan) }}</span>{% else %}–{% endif %}</td>
           <td class="td-rp"><strong style="color:var(--green);">Rp {{ "{:,.0f}".format(d.total_terima) }}</strong></td>
         </tr>
         {% else %}

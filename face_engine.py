@@ -1332,6 +1332,15 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
         cur.execute('SELECT divisi_id, rate_per_jam FROM lembur_rate')
         lembur_map = {r['divisi_id']: float(r['rate_per_jam']) for r in cur.fetchall()}
 
+        # Ambil bonus bulanan dalam range bulan
+        cur.execute('''
+            SELECT karyawan_id, SUM(nominal) as total_bonus
+            FROM bonus_bulanan
+            WHERE periode BETWEEN DATE_TRUNC('month', %s::date) AND DATE_TRUNC('month', %s::date)
+            GROUP BY karyawan_id
+        ''', (tgl_awal, tgl_akhir))
+        bonus_map = {r['karyawan_id']: float(r['total_bonus']) for r in cur.fetchall()}
+
         cur.close(); conn.close()
 
         # Kelompokkan overtime per karyawan
@@ -1390,7 +1399,8 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
             p_lupa_absen      = pot_lupa_absen * d['lupa_absen']
             p_terlambat       = pot_terlambat * d['terlambat']
             bonus_lembur      = rate_lembur * lembur_jam
-            total_terima      = gaji_kotor - p_lupa_absen - p_terlambat + bonus_lembur
+            bonus_bulanan     = bonus_map.get(kid, 0)
+            total_terima      = gaji_kotor - p_lupa_absen - p_terlambat + bonus_lembur + bonus_bulanan
 
             result.append({
                 'no':               i + 1,
@@ -1409,6 +1419,7 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
                 'potongan_lupa':    p_lupa_absen,
                 'potongan_terlambat': p_terlambat,
                 'bonus_lembur':     bonus_lembur,
+                'bonus_bulanan':    bonus_bulanan,
                 'total_terima':     total_terima,
             })
         return result
@@ -1515,3 +1526,71 @@ def get_shift_aktif_karyawan(karyawan_id: int) -> dict:
     except Exception as e:
         print(f"[ERROR] get_shift_aktif_karyawan: {e}")
         return None
+
+# Gaji Bulanan Page
+# ── BONUS BULANAN ─────────────────────────────────────────────────────────
+
+def get_bonus_list(periode: str = None) -> list:
+    """List bonus bulanan. periode format 'YYYY-MM-01' (opsional filter per bulan)."""
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        if periode:
+            cur.execute('''
+                SELECT b.id, b.karyawan_id, k.nama, k.nip, d.nama AS divisi,
+                       b.periode, b.nominal, b.keterangan, b.diupdate
+                FROM bonus_bulanan b
+                JOIN karyawan k ON k.id = b.karyawan_id
+                LEFT JOIN divisi d ON d.id = k.divisi_id
+                WHERE b.periode = %s
+                ORDER BY k.nama
+            ''', (periode,))
+        else:
+            cur.execute('''
+                SELECT b.id, b.karyawan_id, k.nama, k.nip, d.nama AS divisi,
+                       b.periode, b.nominal, b.keterangan, b.diupdate
+                FROM bonus_bulanan b
+                JOIN karyawan k ON k.id = b.karyawan_id
+                LEFT JOIN divisi d ON d.id = k.divisi_id
+                ORDER BY b.periode DESC, k.nama
+            ''')
+        rows = [dict(r) for r in cur.fetchall()]
+        cur.close(); conn.close()
+        for r in rows:
+            r['periode'] = r['periode'].strftime('%Y-%m-%d') if r['periode'] else '-'
+        return rows
+    except Exception as e:
+        print(f'[ERROR] get_bonus_list: {e}')
+        return []
+
+
+def upsert_bonus(karyawan_id: int, periode: str, nominal: float, keterangan: str = '') -> dict:
+    """periode boleh dikirim 'YYYY-MM' atau 'YYYY-MM-DD', otomatis dinormalkan ke tgl 1."""
+    try:
+        if len(periode) == 7:  # 'YYYY-MM'
+            periode = f'{periode}-01'
+        else:
+            periode = periode[:7] + '-01'
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute('''
+            INSERT INTO bonus_bulanan (karyawan_id, periode, nominal, keterangan)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (karyawan_id, periode)
+            DO UPDATE SET nominal=EXCLUDED.nominal, keterangan=EXCLUDED.keterangan, diupdate=NOW()
+        ''', (karyawan_id, periode, nominal, keterangan or None))
+        conn.commit(); cur.close(); conn.close()
+        return {'success': True, 'msg': 'Bonus bulanan berhasil disimpan'}
+    except Exception as e:
+        return {'success': False, 'msg': str(e)}
+
+
+def hapus_bonus(bonus_id: int) -> dict:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute('DELETE FROM bonus_bulanan WHERE id=%s', (bonus_id,))
+        conn.commit(); cur.close(); conn.close()
+        return {'success': True, 'msg': 'Bonus bulanan berhasil dihapus'}
+    except Exception as e:
+        return {'success': False, 'msg': str(e)}

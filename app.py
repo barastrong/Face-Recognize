@@ -11,6 +11,7 @@ from flask import (Flask, render_template, request, redirect,
 from werkzeug.security import check_password_hash
 from dotenv import load_dotenv
 import pandas as pd
+from slip_gaji import build_slip_gaji_pdf
 
 from face_engine import (
     FaceEngine, init_db, test_connection, seed_admin,
@@ -30,6 +31,7 @@ from face_engine import (
     get_laporan_gaji,
     get_izin_sakit_list, tambah_izin_sakit, edit_izin_sakit, hapus_izin_sakit,
     get_divisi_list, tambah_divisi, edit_divisi, hapus_divisi,
+    get_bonus_list, upsert_bonus, hapus_bonus,
 )
 
 load_dotenv()
@@ -430,6 +432,33 @@ def admin_laporan():
     return render_template("admin/admin_laporan.html",
         data=get_absensi_range(tgl_awal, tgl_akhir),
         tgl_awal=tgl_awal, tgl_akhir=tgl_akhir)
+
+@app.route('/admin/laporan-gaji/pdf/<int:karyawan_id>')
+@admin_required
+def admin_slip_gaji_pdf(karyawan_id):
+    tgl_awal  = request.args.get('dari',   (date.today().replace(day=1)).isoformat())
+    tgl_akhir = request.args.get('sampai', date.today().isoformat())
+    data = get_laporan_gaji(tgl_awal, tgl_akhir)
+    row  = next((d for d in data if d['karyawan_id'] == karyawan_id), None)
+    if not row:
+        flash('Data gaji karyawan tidak ditemukan pada rentang tanggal ini.', 'danger')
+        return redirect(url_for('admin_laporan_gaji', dari=tgl_awal, sampai=tgl_akhir))
+ 
+    try:
+        pdf_buf = build_slip_gaji_pdf(row, tgl_awal, tgl_akhir, no=row['no'])
+    except Exception as e:
+        flash(f'Gagal membuat PDF: {e}', 'danger')
+        return redirect(url_for('admin_laporan_gaji', dari=tgl_awal, sampai=tgl_akhir))
+ 
+    filename = f"slip_gaji_{row['nama'].replace(' ', '_')}_{tgl_awal}_{tgl_akhir}.pdf"
+    _append_audit_log("admin_download_slip_gaji", {
+        "karyawan_id": karyawan_id, "nama": row['nama'],
+        "periode": f"{tgl_awal} - {tgl_akhir}",
+        "requested_by": session.get("user_id"), "success": True
+    })
+    return send_file(pdf_buf, as_attachment=True,
+                     download_name=filename, mimetype='application/pdf')
+ 
 
 @app.route("/admin/logs")
 @admin_required
@@ -963,6 +992,7 @@ def admin_export_gaji():
         'Potongan Lupa Absen':  d['potongan_lupa'],
         'Potongan Terlambat':   d['potongan_terlambat'],
         'Lembur':               d['bonus_lembur'],
+        'Bonus Bulanan':        d['bonus_bulanan'],
         'Total Terima':         d['total_terima'],
     } for d in data])
     buf = io.BytesIO()
@@ -1067,6 +1097,45 @@ def admin_hapus_divisi(divisi_id):
     flash(r['msg'], 'success' if r['success'] else 'danger')
     return redirect(url_for('admin_divisi'))
 
+# Gaji Bulanan Route
+# ── Admin Bonus Bulanan ───────────────────────────────────────────────────
+@app.route('/admin/bonus')
+@admin_required
+def admin_bonus():
+    periode = request.args.get('periode', date.today().strftime('%Y-%m-01'))
+    return render_template('admin/admin_bonus.html',
+        bonus_list=get_bonus_list(periode), karyawan=get_karyawan_list(), periode=periode)
+
+
+@app.route('/admin/bonus/simpan', methods=['POST'])
+@admin_required
+def admin_simpan_bonus():
+    karyawan_id = request.form.get('karyawan_id', type=int)
+    periode     = request.form.get('periode', '').strip()
+    nominal     = request.form.get('nominal', type=float)
+    keterangan  = request.form.get('keterangan', '').strip()
+    if not karyawan_id or not periode or nominal is None:
+        flash('Karyawan, periode, dan nominal wajib diisi.', 'danger')
+        return redirect(url_for('admin_bonus', periode=periode))
+    r = upsert_bonus(karyawan_id, periode, nominal, keterangan)
+    _append_audit_log("admin_simpan_bonus", {
+        "karyawan_id": karyawan_id, "periode": periode, "nominal": nominal,
+        "success": r["success"], "message": r["msg"]
+    })
+    flash(r['msg'], 'success' if r['success'] else 'danger')
+    return redirect(url_for('admin_bonus', periode=periode[:7] + '-01'))
+
+
+@app.route('/admin/bonus/hapus/<int:bonus_id>', methods=['POST'])
+@admin_required
+def admin_hapus_bonus(bonus_id):
+    periode = request.form.get('periode', date.today().strftime('%Y-%m-01'))
+    r = hapus_bonus(bonus_id)
+    _append_audit_log("admin_hapus_bonus", {
+        "bonus_id": bonus_id, "success": r["success"], "message": r["msg"]
+    })
+    flash(r['msg'], 'success' if r['success'] else 'danger')
+    return redirect(url_for('admin_bonus', periode=periode))
 
 if __name__ == "__main__":
     init_db()

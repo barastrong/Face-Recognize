@@ -14,6 +14,7 @@
   }
   #video, #result-img {
     position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+    transition: filter .15s ease;
   }
   #result-img { display: none; z-index: 2; }
   .cam-guide {
@@ -481,6 +482,18 @@
 
   if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) startCamera("user");
   else showFallback(new Error("not supported"));
+
+  /* Filter carousel — visual only, TIDAK mempengaruhi frame yang dikirim ke server
+     (captureFrame() pakai ctx.drawImage() dari elemen <video>, yang mengambil pixel
+     asli, bukan hasil render CSS filter — jadi recognition tetap pakai foto asli) */
+  let currentFilter = "none";
+  function setFilter(el) {
+    document.querySelectorAll(".filter-item").forEach(e => e.classList.remove("active"));
+    el.classList.add("active");
+    currentFilter = el.dataset.filter;
+    document.getElementById("video").style.filter = currentFilter;
+    document.getElementById("result-img").style.filter = currentFilter;
+  }
 
   /* Upload */
   function onUploadChange(input) {
