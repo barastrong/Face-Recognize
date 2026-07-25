@@ -316,38 +316,71 @@ def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
         nip_val  = k_row[0]
         nama_val = k_row[1]
 
-        # ── Tentukan window pencarian sesi terbuka ─────────────────────────
-        # Default: cari sesi terbuka dari hari ini atau H-1 (untuk shift yang
-        # melewati tengah malam). Kalau shift_id diketahui dan memang
-        # melewati_tengah_malam, window H-1 sudah cukup aman; kalau tidak
-        # diketahui, tetap kita longgarkan ke H-1 supaya shift malam yang
-        # belum di-assign shift_id pun tidak tersangkut.
         batas_awal = tanggal - timedelta(days=1)
 
         if tipe == "masuk":
-            # Cek: apakah karyawan masih punya sesi terbuka (belum checkout)
-            # dari kemarin/hari ini? Kalau ada, jangan buat sesi masuk baru --
-            # supaya tidak dobel record untuk shift malam yang belum checkout.
+            # 1) Cek sesi terbuka HARI INI — selalu diblok apapun jenis shiftnya,
+            #    karena tidak masuk akal absen masuk dua kali di hari yang sama.
             cur.execute(
                 "SELECT id, tanggal, check_in FROM absensi "
                 "WHERE karyawan_id = %s AND check_out IS NULL "
-                "AND tanggal >= %s ORDER BY id DESC LIMIT 1",
-                (karyawan_id, batas_awal)
+                "AND tanggal = %s ORDER BY id DESC LIMIT 1",
+                (karyawan_id, tanggal)
             )
-            open_row = cur.fetchone()
-            if open_row:
+            open_today = cur.fetchone()
+            if open_today:
                 _append_audit_log("absensi", {**log_payload,
                     "status": "error",
-                    "reason": "masih ada sesi belum checkout",
-                    "sesi_tanggal": str(open_row[1]),
-                    "sesi_check_in": str(open_row[2]),
+                    "reason": "masih ada sesi belum checkout (hari ini)",
+                    "sesi_tanggal": str(open_today[1]),
+                    "sesi_check_in": str(open_today[2]),
                     "nip": nip_val,
                     "nama": nama_val,
                 })
                 return {"success": False,
                         "msg": f"{nama} masih memiliki sesi absen yang belum checkout "
-                               f"(masuk {open_row[2].strftime('%d/%m %H:%M')}). "
+                               f"(masuk {open_today[2].strftime('%d/%m %H:%M')}). "
                                f"Lakukan absen pulang terlebih dahulu."}
+
+            # 2) Cek sesi terbuka KEMARIN — HANYA diblok kalau shift kemarin
+            #    memang shift yang melewati tengah malam (shift malam).
+            #    Kalau shift kemarin BUKAN shift malam (mis. shift pagi/siang
+            #    yang lupa checkout), jangan diblok — biarkan absen masuk baru
+            #    dibuat. Sesi lama tetap otomatis kebaca sebagai "Lupa Absen"
+            #    di laporan (lihat get_absensi_karyawan / get_absensi_range).
+            cur.execute(
+                "SELECT a.id, a.tanggal, a.check_in, sm.melewati_tengah_malam "
+                "FROM absensi a LEFT JOIN shift_master sm ON sm.id = a.shift_id "
+                "WHERE a.karyawan_id = %s AND a.check_out IS NULL "
+                "AND a.tanggal = %s ORDER BY a.id DESC LIMIT 1",
+                (karyawan_id, batas_awal)
+            )
+            open_yesterday = cur.fetchone()
+            if open_yesterday and open_yesterday[3]:  # melewati_tengah_malam == True
+                _append_audit_log("absensi", {**log_payload,
+                    "status": "error",
+                    "reason": "masih ada sesi shift malam belum checkout",
+                    "sesi_tanggal": str(open_yesterday[1]),
+                    "sesi_check_in": str(open_yesterday[2]),
+                    "nip": nip_val,
+                    "nama": nama_val,
+                })
+                return {"success": False,
+                        "msg": f"{nama} masih memiliki sesi shift malam yang belum checkout "
+                               f"(masuk {open_yesterday[2].strftime('%d/%m %H:%M')}). "
+                               f"Lakukan absen pulang terlebih dahulu."}
+
+            if open_yesterday:
+                # Bukan shift malam -> catat di log saja untuk audit, tapi tetap lanjut
+                _append_audit_log("absensi", {**log_payload,
+                    "status": "info",
+                    "reason": "sesi kemarin (bukan shift malam) dibiarkan terbuka, "
+                              "dianggap lupa absen",
+                    "sesi_tanggal": str(open_yesterday[1]),
+                    "sesi_check_in": str(open_yesterday[2]),
+                    "nip": nip_val,
+                    "nama": nama_val,
+                })
 
             cur.execute(
                 "INSERT INTO absensi "
@@ -370,7 +403,9 @@ def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
         else:  # pulang
             # Cari sesi terbuka milik karyawan ini, tanpa syarat tanggal harus
             # persis "hari ini" -- supaya shift malam yang check-in kemarin
-            # tetap ketemu saat check-out lewat tengah malam.
+            # tetap ketemu saat check-out lewat tengah malam. Ini TIDAK diubah,
+            # karena checkout memang harus bisa menutup sesi manapun yang
+            # masih terbuka (termasuk sesi "lupa absen" kemarin).
             cur.execute(
                 "SELECT id, tanggal, check_in FROM absensi "
                 "WHERE karyawan_id = %s AND check_out IS NULL "
@@ -389,9 +424,6 @@ def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
 
             absensi_id, tgl_masuk, check_in_time = row
 
-            # Validasi tambahan: kalau check_in lebih dari 24 jam lalu,
-            # kemungkinan ini sesi basi yang lupa di-checkout -- tetap
-            # diizinkan checkout tapi ditandai di log untuk audit.
             durasi_jam = (now - check_in_time).total_seconds() / 3600
             catatan_anomali = None
             if durasi_jam > 20:
@@ -427,7 +459,6 @@ def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
     finally:
         cur.close()
         conn.close()
-
 
 def get_absensi_hari_ini():
     tanggal = date.today()

@@ -227,6 +227,7 @@
     .tipe-btn { font-size: .78rem; padding: 8px 5px; gap: 5px; }
     #btn-scan { font-size: .86rem; padding: 11px; }
   }
+  
 </style>
 
 <div class="page-header">
@@ -392,6 +393,18 @@
   const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   const HARI  = ["Minggu","Senin","Selasa","Rabu","Kamis","Jumat","Sabtu"];
   const BULAN = ["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus","September","Oktober","November","Desember"];
+
+  /* Sound notifikasi saat absen sukses */
+  const successSound = new Audio("/sound/success.mp3");
+  successSound.preload = "auto";
+  function playSuccessSound() {
+    try {
+      successSound.currentTime = 0;
+      successSound.play().catch(err => console.warn("Gagal memutar suara sukses:", err));
+    } catch (err) {
+      console.warn("Gagal memutar suara sukses:", err);
+    }
+  }
 
   function updateClock() {
     const now = new Date();
@@ -588,7 +601,7 @@
       if (data.recognized) {
         const ar = data.absen_result;
         setStatus(ar.success?"success":"warning", ar.success?"bi-check-circle":"bi-exclamation-triangle", data.nama, ar.msg, "Confidence: "+(data.confidence*100).toFixed(1)+"%", locPayload);
-        if (ar.success) refreshList();
+        if (ar.success) { playSuccessSound(); refreshList(); }
       } else { setStatus("error","bi-x-circle","Wajah tidak dikenali", data.absen_result?.msg||"Coba lagi"); }
       document.getElementById("btn-reset").classList.add("show");
     } catch { setStatus("error","bi-wifi-off","Gagal terhubung","Server tidak merespons"); document.getElementById("btn-scan").disabled = false; }

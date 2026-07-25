@@ -48,6 +48,18 @@ def serve_asset(filename):
     mime_type, _ = mimetypes.guess_type(str(asset_path))
     return send_file(str(asset_path), mimetype=mime_type or 'application/octet-stream')
 
+
+@app.route('/sound/<path:filename>')
+def serve_sound(filename):
+    """Serve file audio notifikasi (mis. Sound/success.mp4) lewat URL /sound/<file>."""
+    safe_root = Path('Sound')
+    file_path = safe_root / filename
+    if not file_path.exists() or not file_path.is_file() or safe_root not in file_path.resolve().parents:
+        abort(404)
+    mime_type, _ = mimetypes.guess_type(str(file_path))
+    return send_file(str(file_path), mimetype=mime_type or 'application/octet-stream')
+
+
 engine = FaceEngine()
 
 def login_required(f):
@@ -796,7 +808,7 @@ def home_early():
         tanggal            = request.form.get('tanggal', '')
         jam_pulang_normal  = request.form.get('jam_pulang_normal', '').strip() or None
         jam_pulang_awal    = request.form.get('jam_pulang_awal', '')
-        alasan             = request.form.get('alasan', '').strip()
+        alasan              = request.form.get('alasan', '').strip()
         if not (tanggal and jam_pulang_awal and alasan):
             flash('Semua field wajib diisi.', 'danger')
             return redirect(request.url)
@@ -931,7 +943,7 @@ def admin_hapus_potongan(potongan_id):
     return redirect(url_for('admin_potongan'))
 
 
-# ── Admin Lembur Rate ─────────────────────────────────────────────────────────
+# ── LEMBUR RATE ─────────────────────────────────────────────────────────────
 @app.route('/admin/lembur-rate')
 @admin_required
 def admin_lembur_rate():
