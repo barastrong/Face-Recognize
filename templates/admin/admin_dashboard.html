@@ -96,7 +96,7 @@
       <thead>
         <tr>
           <th>No</th><th>Nama</th><th>NIP</th><th>Divisi</th><th>Shift</th>
-          <th>Check In</th><th>Check Out</th><th>Durasi</th><th>Status</th><th>Lokasi</th>
+          <th>Check In</th><th>Check Out</th><th>Durasi</th><th>Status</th><th>Lokasi</th><th>Aksi</th>
         </tr>
       </thead>
       <tbody>
@@ -104,11 +104,12 @@
         {% for a in absensi %}
           {% if a.tipe == 'masuk' and a.nip not in seen.nips %}
             {% set _ = seen.nips.append(a.nip) %}
-            {% set checkout = namespace(waktu='-', loc=a.location) %}
+            {% set checkout = namespace(waktu='-', loc=a.location, absensi_id=a.absensi_id) %}
             {% for b in absensi %}
               {% if b.nip == a.nip and b.tipe == 'pulang' %}
                 {% set checkout.waktu = b.waktu %}
                 {% set checkout.loc   = b.location %}
+                {% set checkout.absensi_id = b.absensi_id %}
               {% endif %}
             {% endfor %}
             <tr>
@@ -158,11 +159,27 @@
                   title="{{ checkout.loc or a.location }}">
                 {{ (checkout.loc or a.location) or '–' }}
               </td>
+              <td style="white-space:nowrap;">
+                <button class="btn-ghost btn-sm-icon btn-edit-absensi" style="padding:4px 8px;font-size:.75rem;"
+                  data-id="{{ a.absensi_id }}"
+                  data-tgl="{{ a.waktu[:10] }}"
+                  data-ci="{{ a.waktu[11:16] }}"
+                  data-co="{{ checkout.waktu[11:16] if checkout.waktu|length > 15 else '' }}"
+                  data-loc="{{ (checkout.loc or a.location) or '' }}"
+                  title="Edit"><i class="bi bi-pencil"></i>
+                </button>
+                <button class="btn-ghost btn-sm-icon btn-hapus-absensi" style="padding:4px 8px;font-size:.75rem;color:var(--red);border-color:rgba(239,68,68,.3);"
+                  data-id="{{ a.absensi_id }}"
+                  data-nama="{{ a.nama }}"
+                  data-tgl="{{ a.waktu[:10] }}"
+                  title="Hapus"><i class="bi bi-trash"></i>
+                </button>
+              </td>
             </tr>
           {% endif %}
         {% else %}
         <tr>
-          <td colspan="10" style="text-align:center;color:var(--muted);padding:48px;">
+          <td colspan="11" style="text-align:center;color:var(--muted);padding:48px;">
             <i class="bi bi-inbox" style="font-size:2rem;display:block;margin-bottom:8px;"></i>
             Belum ada absensi hari ini
           </td>
@@ -170,6 +187,55 @@
         {% endfor %}
       </tbody>
     </table>
+  </div>
+</div>
+
+<!-- Modal Edit Absensi -->
+<div class="shift-modal-backdrop" id="modal-edit-absensi">
+  <div class="shift-modal" style="max-width:460px;">
+    <div class="shift-modal-title"><i class="bi bi-pencil-square" style="color:var(--accent);"></i> Edit Absensi</div>
+    <form id="form-edit-absensi" method="POST">
+      <input type="hidden" name="back" id="ea-back" value="{{ url_for('admin_dashboard') }}">
+      <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:18px;">
+        <div>
+          <label class="form-label">Tanggal</label>
+          <input class="form-input" type="date" name="tanggal" id="ea-tanggal" required>
+        </div>
+        <div style="display:flex;gap:10px;">
+          <div style="flex:1;">
+            <label class="form-label">Jam Masuk</label>
+            <input class="form-input" type="time" name="check_in" id="ea-check-in" required>
+          </div>
+          <div style="flex:1;">
+            <label class="form-label">Jam Pulang <span style="color:var(--muted);font-size:.75rem;">(opsional)</span></label>
+            <input class="form-input" type="time" name="check_out" id="ea-check-out">
+          </div>
+        </div>
+        <div>
+          <label class="form-label">Lokasi</label>
+          <input class="form-input" type="text" name="location" id="ea-location" placeholder="Opsional">
+        </div>
+      </div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button type="button" class="btn-ghost btn-sm-icon" onclick="document.getElementById('modal-edit-absensi').classList.remove('show')">Batal</button>
+        <button type="submit" class="btn-accent btn-sm-icon"><i class="bi bi-check-lg"></i> Simpan</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Hapus Absensi -->
+<div class="shift-modal-backdrop" id="modal-hapus-absensi">
+  <div class="shift-modal" style="max-width:400px;">
+    <div class="shift-modal-title" style="color:var(--red);"><i class="bi bi-trash"></i> Hapus Absensi</div>
+    <p id="hapus-absensi-msg" style="font-size:.87rem;color:var(--muted);margin:10px 0 18px;"></p>
+    <form id="form-hapus-absensi" method="POST">
+      <input type="hidden" name="back" id="ha-back" value="{{ url_for('admin_dashboard') }}">
+      <div style="display:flex;gap:8px;justify-content:flex-end;">
+        <button type="button" class="btn-ghost btn-sm-icon" onclick="document.getElementById('modal-hapus-absensi').classList.remove('show')">Batal</button>
+        <button type="submit" class="btn-sm-icon" style="background:var(--red);color:#fff;border:none;border-radius:8px;padding:7px 16px;cursor:pointer;font-weight:600;"><i class="bi bi-trash"></i> Hapus</button>
+      </div>
+    </form>
   </div>
 </div>
 
@@ -281,5 +347,29 @@
       }
     });
   }
+
+  // Edit / Hapus Absensi
+  document.addEventListener('click', function(e) {
+    var btnEdit = e.target.closest('.btn-edit-absensi');
+    if (btnEdit) {
+      var d = btnEdit.dataset;
+      document.getElementById('form-edit-absensi').action = '/admin/absensi/' + d.id + '/edit';
+      document.getElementById('ea-back').value      = window.location.href;
+      document.getElementById('ea-tanggal').value   = d.tgl;
+      document.getElementById('ea-check-in').value  = d.ci;
+      document.getElementById('ea-check-out').value = d.co || '';
+      document.getElementById('ea-location').value  = d.loc || '';
+      document.getElementById('modal-edit-absensi').classList.add('show');
+    }
+    var btnHapus = e.target.closest('.btn-hapus-absensi');
+    if (btnHapus) {
+      var d = btnHapus.dataset;
+      document.getElementById('form-hapus-absensi').action = '/admin/absensi/' + d.id + '/hapus';
+      document.getElementById('ha-back').value = window.location.href;
+      document.getElementById('hapus-absensi-msg').textContent =
+        'Hapus absensi ' + d.nama + ' tanggal ' + d.tgl + '? Tindakan ini tidak bisa dibatalkan.';
+      document.getElementById('modal-hapus-absensi').classList.add('show');
+    }
+  });
 </script>
 {% endblock %}

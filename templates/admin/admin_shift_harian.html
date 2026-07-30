@@ -1,0 +1,204 @@
+{% extends "base.html" %}
+{% block title %}Shift Harian Karyawan · Face ID{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-calendar-check" style="color:var(--accent);"></i> Shift Harian Karyawan</h1>
+    <div class="page-sub">Tentukan shift karyawan untuk 1 hari tertentu. Besok kalau belum diisi lagi, akan kosong.</div>
+  </div>
+  <form method="GET" class="d-flex gap-2 align-items-center">
+    <input class="form-input" type="date" name="tanggal" value="{{ tanggal }}"
+           onchange="this.form.submit()" style="width:auto;">
+  </form>
+</div>
+
+<div class="row g-4 align-items-start">
+  <div class="col-12 col-md-5">
+    <div class="card p-4">
+      <div class="card-header-custom">
+        <span class="card-title-text"><i class="bi bi-plus-circle"></i> Set Shift Hari Ini</span>
+      </div>
+      <form method="POST" action="{{ url_for('admin_simpan_shift_harian') }}" id="formShift">
+        <input type="hidden" name="tanggal" value="{{ tanggal }}">
+        <div class="mb-3">
+          <label class="form-label">Karyawan *</label>
+          <div id="msWrap" style="position:relative;">
+            <div id="msToggle" onclick="toggleMs()"
+                 style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;
+                        border:1px solid var(--border);border-radius:8px;padding:.5rem .75rem;
+                        background:var(--card-bg);min-height:40px;user-select:none;">
+              <span id="msLabel" style="color:var(--text-muted);font-size:.875rem;">— Pilih Karyawan —</span>
+              <i class="bi bi-chevron-down" id="msChevron" style="font-size:.75rem;transition:.2s;"></i>
+            </div>
+            <div id="msDropdown"
+                 style="display:none;position:absolute;z-index:9999;width:100%;top:calc(100% + 4px);
+                        border:1px solid #dee2e6;border-radius:8px;background:#ffffff;
+                        box-shadow:0 4px 16px rgba(0,0,0,.18);overflow:hidden;">
+              <div style="padding:.5rem;border-bottom:1px solid #dee2e6;">
+                <input id="msSearch" type="text" placeholder="Cari karyawan..."
+                       oninput="filterMs(this.value)"
+                       style="width:100%;border:1px solid #dee2e6;border-radius:6px;
+                              padding:.35rem .6rem;font-size:.85rem;background:#f8f9fa;
+                              color:#212529;outline:none;">
+              </div>
+              <label id="msAllLabel"
+                     style="display:flex;align-items:center;gap:.5rem;padding:.45rem .75rem;
+                            border-bottom:1px solid #dee2e6;cursor:pointer;font-size:.85rem;
+                            color:#6c757d;background:#ffffff;">
+                <input type="checkbox" id="msAll" onchange="toggleAll(this)"> Pilih Semua
+              </label>
+              <div id="msList" style="max-height:200px;overflow-y:auto;background:#ffffff;">
+                {% for k in karyawan %}
+                <label class="ms-item"
+                       style="display:flex;align-items:center;gap:.5rem;padding:.4rem .75rem;
+                              cursor:pointer;font-size:.875rem;color:#212529;background:#ffffff;">
+                  <input type="checkbox" class="ms-cb" value="{{ k.id }}"
+                         data-label="{{ k.nama }}{% if k.nip != '-' %} ({{ k.nip }}){% endif %}"
+                         onchange="updateMs()">
+                  {{ k.nama }}{% if k.nip != '-' %} <span style="color:#6c757d;font-size:.8rem;">({{ k.nip }})</span>{% endif %}
+                </label>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+          <div id="msHidden"></div>
+        </div>
+        <div class="mb-4">
+          <label class="form-label">Shift *</label>
+          <select class="form-input" name="shift_id" required>
+            <option value="">— Pilih Shift —</option>
+            {% for s in shifts %}
+            <option value="{{ s.id }}">{{ s.nama_shift }} ({{ s.jam_masuk }} - {{ s.jam_pulang }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <button class="btn-accent w-100 justify-content-center" type="submit">
+          <i class="bi bi-save"></i> Simpan untuk {{ tanggal }}
+        </button>
+      </form>
+      <div class="info-banner mt-3">
+        <i class="bi bi-info-circle"></i>
+        <span>Shift yang disimpan hanya berlaku untuk tanggal <strong>{{ tanggal }}</strong>. Jika admin tidak mengisi lagi untuk hari berikutnya, karyawan tidak akan punya shift aktif.</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-12 col-md-7">
+    <div class="card p-4">
+      <div class="card-header-custom">
+        <span class="card-title-text"><i class="bi bi-people"></i> Daftar Shift Tanggal {{ tanggal }}</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table" data-rows-per-page="10">
+          <thead>
+            <tr>
+              <th>Nama</th>
+              <th>NIP</th>
+              <th>Divisi</th>
+              <th>Shift</th>
+              <th>Jam</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for d in data %}
+            <tr>
+              <td>{{ d.nama }}</td>
+              <td class="td-muted">{{ d.nip or '-' }}</td>
+              <td class="td-muted">{{ d.divisi or '-' }}</td>
+              <td>
+                {% if d.nama_shift %}
+                <span class="status-badge badge-masuk">{{ d.nama_shift }}</span>
+                {% else %}
+                <span class="td-muted">Belum diset</span>
+                {% endif %}
+              </td>
+              <td class="td-muted">
+                {% if d.jam_masuk %}{{ d.jam_masuk }} - {{ d.jam_pulang }}{% else %}-{% endif %}
+              </td>
+              <td>
+                {% if d.sk_id %}
+                <form method="POST" action="{{ url_for('admin_hapus_shift_harian', sk_id=d.sk_id) }}"
+                      onsubmit="return confirm('Hapus shift {{ d.nama }} untuk tanggal {{ tanggal }}?');">
+                  <input type="hidden" name="tanggal" value="{{ tanggal }}">
+                  <button class="btn-danger-soft btn-sm-icon" type="submit">
+                    <i class="bi bi-trash"></i>
+                  </button>
+                </form>
+                {% endif %}
+              </td>
+            </tr>
+            {% else %}
+            <tr><td colspan="6" class="td-muted text-center">Belum ada data karyawan.</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+function toggleMs() {
+  const dd   = document.getElementById('msDropdown');
+  const ch   = document.getElementById('msChevron');
+  const open = dd.style.display === 'block';
+  dd.style.display  = open ? 'none' : 'block';
+  ch.style.transform = open ? '' : 'rotate(180deg)';
+  if (!open) document.getElementById('msSearch').focus();
+}
+
+document.addEventListener('click', function(e) {
+  if (!document.getElementById('msWrap').contains(e.target))
+    document.getElementById('msDropdown').style.display = 'none';
+});
+
+document.querySelectorAll('.ms-item').forEach(function(el) {
+  el.addEventListener('mouseover', function() { el.style.background = '#f0f4ff'; });
+  el.addEventListener('mouseout',  function() { el.style.background = '#ffffff'; });
+});
+
+function updateMs() {
+  const checked = [...document.querySelectorAll('.ms-cb:checked')];
+  const total   = document.querySelectorAll('.ms-cb').length;
+  const label   = document.getElementById('msLabel');
+  const allCb   = document.getElementById('msAll');
+
+  label.style.color = checked.length ? '#212529' : '#6c757d';
+  label.textContent = checked.length === 0
+    ? '\u2014 Pilih Karyawan \u2014'
+    : checked.length === 1
+      ? checked[0].dataset.label
+      : checked.length + ' karyawan dipilih';
+
+  allCb.checked       = checked.length === total;
+  allCb.indeterminate = checked.length > 0 && checked.length < total;
+
+  document.getElementById('msHidden').innerHTML =
+    checked.map(function(cb) {
+      return '<input type="hidden" name="karyawan_id" value="' + cb.value + '">';
+    }).join('');
+}
+
+function toggleAll(cb) {
+  document.querySelectorAll('.ms-cb').forEach(function(el) {
+    if (el.closest('.ms-item').style.display !== 'none') el.checked = cb.checked;
+  });
+  updateMs();
+}
+
+function filterMs(q) {
+  q = q.toLowerCase();
+  document.querySelectorAll('.ms-item').forEach(function(el) {
+    el.style.display = el.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
+}
+
+document.getElementById('formShift').addEventListener('submit', function(e) {
+  if (!document.querySelector('.ms-cb:checked')) {
+    e.preventDefault();
+    alert('Pilih minimal 1 karyawan.');
+  }
+});
+</script>
+{% endblock %}

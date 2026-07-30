@@ -32,6 +32,8 @@ from face_engine import (
     get_izin_sakit_list, tambah_izin_sakit, edit_izin_sakit, hapus_izin_sakit,
     get_divisi_list, tambah_divisi, edit_divisi, hapus_divisi,
     get_bonus_list, upsert_bonus, hapus_bonus,
+    get_absensi_by_id, edit_absensi, hapus_absensi,
+ get_shift_karyawan_tanggal, assign_shift, hapus_shift_karyawan,
 )
 
 load_dotenv()
@@ -107,11 +109,57 @@ def health():
         "checks":    result,
     }), status_code
 
+@app.route("/admin/shift-harian")
+@admin_required
+def admin_shift_harian():
+    tanggal = request.args.get("tanggal", date.today().isoformat())
+    return render_template("admin/admin_shift_harian.html",
+        data=get_shift_karyawan_tanggal(tanggal),
+        shifts=get_shift_list(),
+karyawan=get_karyawan_list(),
+        tanggal=tanggal)
+
+
+@app.route("/admin/shift-harian/simpan", methods=["POST"])
+@admin_required
+def admin_simpan_shift_harian():
+    karyawan_ids = request.form.getlist("karyawan_id")
+    shift_id     = request.form.get("shift_id", type=int)
+    tanggal      = request.form.get("tanggal", date.today().isoformat())
+    if not karyawan_ids or not shift_id:
+        flash("Karyawan dan shift wajib dipilih.", "danger")
+        return redirect(url_for("admin_shift_harian", tanggal=tanggal))
+    results = []
+    for kid in karyawan_ids:
+        try:
+            kid = int(kid)
+        except (ValueError, TypeError):
+            continue
+        r = assign_shift(kid, shift_id, tanggal, tanggal)
+        results.append(r["success"])
+        _append_audit_log("admin_set_shift_harian", {
+            "karyawan_id": kid, "shift_id": shift_id, "tanggal": tanggal,
+            "set_by": session.get("user_id"), "success": r["success"]
+        })
+    ok = all(results)
+    flash(f"Shift berhasil disimpan untuk {len(results)} karyawan." if ok else "Sebagian shift gagal disimpan.",
+          "success" if ok else "warning")
+    return redirect(url_for("admin_shift_harian", tanggal=tanggal))
+
+
+@app.route("/admin/shift-harian/hapus/<int:sk_id>", methods=["POST"])
+@admin_required
+def admin_hapus_shift_harian(sk_id):
+    tanggal = request.form.get("tanggal", date.today().isoformat())
+    r = hapus_shift_karyawan(sk_id)
+    flash(r["msg"], "success" if r["success"] else "danger")
+    return redirect(url_for("admin_shift_harian", tanggal=tanggal))
+
 @app.route("/")
 def index():
     if "user_id" in session:
         return redirect(url_for("admin_dashboard") if session.get("role") == "admin" else url_for("absensi"))
-    return redirect(url_for("login"))
+    return redirect(url_for("absensi"))
 
 @app.route("/login", methods=["GET", "POST"])
 def login():
@@ -201,10 +249,12 @@ def profile():
     }
 
 @app.route("/absensi")
-@login_required
 def absensi():
-    return render_template("absensi.html", absensi=get_absensi_hari_ini(),
-                           shifts=get_shift_list())
+    shift_harian = [s for s in get_shift_karyawan_tanggal() if s.get("shift_id")]
+    return render_template("absensi.html",
+        absensi=get_absensi_hari_ini(),
+        shifts=get_shift_list(),
+        shift_harian=shift_harian)
 
 @app.route("/api/absen", methods=["POST"])
 @login_required
@@ -441,9 +491,14 @@ def admin_hapus_karyawan(karyawan_id):
 def admin_laporan():
     tgl_awal  = request.args.get("dari",   (date.today() - timedelta(days=7)).isoformat())
     tgl_akhir = request.args.get("sampai", date.today().isoformat())
+    nama_filter = request.args.get("nama", "").strip().lower()
+    data = get_absensi_range(tgl_awal, tgl_akhir)
+    if nama_filter:
+        data = [d for d in data if nama_filter in d["nama"].lower()]
     return render_template("admin/admin_laporan.html",
-        data=get_absensi_range(tgl_awal, tgl_akhir),
-        tgl_awal=tgl_awal, tgl_akhir=tgl_akhir)
+        data=data, tgl_awal=tgl_awal, tgl_akhir=tgl_akhir,
+        nama_filter=request.args.get("nama", ""),
+        karyawan=get_karyawan_list())
 
 @app.route('/admin/laporan-gaji/pdf/<int:karyawan_id>')
 @admin_required
@@ -1148,6 +1203,32 @@ def admin_hapus_bonus(bonus_id):
     })
     flash(r['msg'], 'success' if r['success'] else 'danger')
     return redirect(url_for('admin_bonus', periode=periode))
+
+# ── Admin Edit / Hapus Absensi ─────────────────────────────────────────────────
+@app.route('/admin/absensi/<int:absensi_id>/edit', methods=['POST'])
+@admin_required
+def admin_edit_absensi(absensi_id):
+    tanggal   = request.form.get('tanggal', '').strip()
+    check_in  = request.form.get('check_in', '').strip()
+    check_out = request.form.get('check_out', '').strip() or None
+    location  = request.form.get('location', '').strip()
+    back      = request.form.get('back', url_for('admin_dashboard'))
+    if not tanggal or not check_in:
+        flash('Tanggal dan jam masuk wajib diisi.', 'danger')
+        return redirect(back)
+    r = edit_absensi(absensi_id, tanggal, check_in, check_out, location, session.get('user_id'))
+    flash(r['msg'], 'success' if r['success'] else 'danger')
+    return redirect(back)
+
+
+@app.route('/admin/absensi/<int:absensi_id>/hapus', methods=['POST'])
+@admin_required
+def admin_hapus_absensi(absensi_id):
+    back = request.form.get('back', url_for('admin_dashboard'))
+    r = hapus_absensi(absensi_id, session.get('user_id'))
+    flash(r['msg'], 'success' if r['success'] else 'danger')
+    return redirect(back)
+
 
 if __name__ == "__main__":
     init_db()

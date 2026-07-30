@@ -168,19 +168,6 @@
   }
   @keyframes spin { to { transform: rotate(360deg); } }
 
-  /* Shift modal */
-  .shift-modal-backdrop {
-    display: none; position: fixed; inset: 0;
-    background: rgba(0,0,0,.7); z-index: 1050;
-    align-items: center; justify-content: center; padding: 16px;
-  }
-  .shift-modal-backdrop.show { display: flex; }
-  .shift-modal {
-    background: var(--surface); border: 1px solid var(--border);
-    border-radius: 16px; padding: 24px; width: 100%; max-width: 410px;
-  }
-  .shift-modal-title { font-weight: 700; font-size: .98rem; margin-bottom: 5px; display: flex; align-items: center; gap: 8px; }
-  .shift-modal-sub { font-size: .8rem; color: var(--muted); margin-bottom: 18px; }
   .shift-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
   .shift-opt {
     display: flex; align-items: center; gap: 12px;
@@ -453,15 +440,38 @@
     }
   }
 
+  let locationBlocked = false;
+
   function startLocation() {
-    if (!navigator.geolocation) { currentLocation = false; setLocBar("loc-error","Geolocation tidak didukung"); return; }
-    setLocBar("loc-loading","Mendapatkan lokasi…");
+    if (!navigator.geolocation) {
+      locationBlocked = true;
+      setLocBar("loc-error", "Geolocation tidak didukung di browser ini");
+      document.getElementById("btn-scan").disabled = true;
+      return;
+    }
+    setLocBar("loc-loading", "Mendapatkan lokasi…");
     navigator.geolocation.getCurrentPosition(
-      p => reverseGeocode(p.coords.latitude, p.coords.longitude),
+      p => {
+        locationBlocked = false;
+        document.getElementById("btn-scan").disabled = false;
+        reverseGeocode(p.coords.latitude, p.coords.longitude);
+      },
       e => {
+        locationBlocked = true;
         currentLocation = false;
-        const msgs = {1:"Izin lokasi ditolak",2:"Lokasi tidak dapat ditentukan",3:"Timeout mendapatkan lokasi"};
-        setLocBar("loc-error", (msgs[e.code]||"Gagal mendapatkan lokasi") + " — absensi tetap bisa dilakukan");
+        document.getElementById("btn-scan").disabled = true;
+        const msgs = {
+          1: "⚠️ Izin lokasi ditolak! Aktifkan permission lokasi di browser lalu refresh halaman.",
+          2: "Lokasi tidak dapat ditentukan. Pastikan GPS aktif.",
+          3: "Timeout mendapatkan lokasi. Coba refresh halaman."
+        };
+        setLocBar("loc-error", msgs[e.code] || "Gagal mendapatkan lokasi");
+        setStatus("error", "bi-geo-alt-fill",
+          "Lokasi tidak tersedia",
+          e.code === 1
+            ? "Aktifkan izin lokasi di browser → refresh halaman untuk bisa absen."
+            : "Pastikan GPS aktif dan izin lokasi diberikan."
+        );
       },
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }
     );
@@ -544,6 +554,13 @@
 
   /* Scan */
   async function doScan() {
+    if (locationBlocked) {
+      setStatus("error", "bi-geo-alt-fill",
+        "Lokasi tidak tersedia",
+        "Aktifkan izin lokasi di browser lalu refresh halaman untuk bisa absen."
+      );
+      return;
+    }
     if (document.getElementById("cam-fallback").classList.contains("show") && !uploadedDataUrl) {
       setStatus("error","bi-exclamation-circle","Belum ada foto","Pilih foto terlebih dahulu"); return;
     }

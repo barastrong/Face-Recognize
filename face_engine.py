@@ -319,8 +319,49 @@ def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
         batas_awal = tanggal - timedelta(days=1)
 
         if tipe == "masuk":
-            # 1) Cek sesi terbuka HARI INI — selalu diblok apapun jenis shiftnya,
-            #    karena tidak masuk akal absen masuk dua kali di hari yang sama.
+            # ── Validasi jendela waktu shift untuk checkin ────────────────
+            # Cegah checkin di luar rentang waktu shift yang dipilih, mis.
+            # checkin siang hari untuk Shift 3 (23:00-07:00) yang sudah lewat.
+            if shift_id:
+                cur.execute(
+                    "SELECT nama_shift, jam_masuk, jam_pulang, toleransi_menit, "
+                    "melewati_tengah_malam FROM shift_master WHERE id = %s",
+                    (shift_id,)
+                )
+                shift_row = cur.fetchone()
+                if shift_row:
+                    nama_shift, s_jam_masuk, s_jam_pulang, s_toleransi, s_melewati = shift_row
+                    s_toleransi = s_toleransi or 0
+                    dalam_window = False
+                    # Cek 2 kemungkinan occurrence: mulai hari ini, atau mulai
+                    # kemarin (relevan untuk shift yang melewati tengah malam).
+                    for delta_hari in (0, -1):
+                        tgl_mulai = tanggal + timedelta(days=delta_hari)
+                        start_dt  = datetime.combine(tgl_mulai, s_jam_masuk)
+                        tgl_akhir_shift = tgl_mulai + timedelta(days=1) if s_melewati else tgl_mulai
+                        end_dt    = datetime.combine(tgl_akhir_shift, s_jam_pulang)
+                        deadline_checkout = end_dt + timedelta(minutes=s_toleransi)
+                        window_start = start_dt - timedelta(hours=2)
+                        if window_start <= now <= deadline_checkout:
+                            dalam_window = True
+                            break
+                    if not dalam_window:
+                        jm_str = s_jam_masuk.strftime("%H:%M") if hasattr(s_jam_masuk, "strftime") else str(s_jam_masuk)[:5]
+                        jp_str = s_jam_pulang.strftime("%H:%M") if hasattr(s_jam_pulang, "strftime") else str(s_jam_pulang)[:5]
+                        _append_audit_log("absensi", {**log_payload,
+                            "status": "error",
+                            "reason": "checkin ditolak, di luar jendela waktu shift",
+                            "nip": nip_val,
+                            "nama": nama_val,
+                            "nama_shift": nama_shift,
+                            "jam_shift_masuk": jm_str,
+                            "jam_shift_pulang": jp_str,
+                            "jam_checkin_attempt": waktu_str,
+                        })
+                        return {"success": False,
+                                "msg": f"Absen masuk ditolak: waktu {waktu_str} berada di luar jendela shift "
+                                       f"{nama_shift} ({jm_str}-{jp_str})."}
+
             cur.execute(
                 "SELECT id, tanggal, check_in FROM absensi "
                 "WHERE karyawan_id = %s AND check_out IS NULL "
@@ -342,12 +383,6 @@ def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
                                f"(masuk {open_today[2].strftime('%d/%m %H:%M')}). "
                                f"Lakukan absen pulang terlebih dahulu."}
 
-            # 2) Cek sesi terbuka KEMARIN — HANYA diblok kalau shift kemarin
-            #    memang shift yang melewati tengah malam (shift malam).
-            #    Kalau shift kemarin BUKAN shift malam (mis. shift pagi/siang
-            #    yang lupa checkout), jangan diblok — biarkan absen masuk baru
-            #    dibuat. Sesi lama tetap otomatis kebaca sebagai "Lupa Absen"
-            #    di laporan (lihat get_absensi_karyawan / get_absensi_range).
             cur.execute(
                 "SELECT a.id, a.tanggal, a.check_in, sm.melewati_tengah_malam "
                 "FROM absensi a LEFT JOIN shift_master sm ON sm.id = a.shift_id "
@@ -401,11 +436,29 @@ def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
             return {"success": True, "msg": f"Absen masuk berhasil: {nama} pukul {waktu_str}"}
 
         else:  # pulang
+            # Cek apakah sudah absen pulang hari ini (check_out sudah terisi)
+            cur.execute(
+                "SELECT id, check_out FROM absensi "
+                "WHERE karyawan_id = %s AND tanggal = %s AND check_out IS NOT NULL "
+                "ORDER BY id DESC LIMIT 1",
+                (karyawan_id, tanggal)
+            )
+            already_out_today = cur.fetchone()
+            if already_out_today:
+                _append_audit_log("absensi", {**log_payload,
+                    "status": "error",
+                    "reason": "sudah absen pulang hari ini",
+                    "nip": nip_val,
+                    "nama": nama_val,
+                })
+                return {"success": False,
+                        "msg": f"{nama} sudah absen pulang hari ini "
+                               f"(pukul {already_out_today[1].strftime('%H:%M')}). "
+                               f"Absen pulang hanya bisa 1x per hari."}
+
             # Cari sesi terbuka milik karyawan ini, tanpa syarat tanggal harus
             # persis "hari ini" -- supaya shift malam yang check-in kemarin
-            # tetap ketemu saat check-out lewat tengah malam. Ini TIDAK diubah,
-            # karena checkout memang harus bisa menutup sesi manapun yang
-            # masih terbuka (termasuk sesi "lupa absen" kemarin).
+            # tetap ketemu saat check-out lewat tengah malam.
             cur.execute(
                 "SELECT id, tanggal, check_in FROM absensi "
                 "WHERE karyawan_id = %s AND check_out IS NULL "
@@ -469,6 +522,7 @@ def get_absensi_hari_ini():
 
         cur.execute("""
             SELECT
+                a.id AS absensi_id,
                 a.karyawan_id,
                 a.nip,
                 k.nama,
@@ -502,6 +556,7 @@ def get_absensi_hari_ini():
             jam_pulang = str(r["jam_pulang"])[:5] if r["jam_pulang"] else "-"
 
             result.append({
+                "absensi_id": r["absensi_id"],
                 "nama": r["nama"],
                 "nip": nip_val,
                 "karyawan_id": r["karyawan_id"],
@@ -516,6 +571,7 @@ def get_absensi_hari_ini():
 
             if r["check_out"]:
                 result.append({
+                    "absensi_id": r["absensi_id"],
                     "nama": r["nama"],
                     "nip": nip_val,
                     "karyawan_id": r["karyawan_id"],
@@ -579,10 +635,12 @@ def get_absensi_range(tgl_awal: str, tgl_akhir: str):
         cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         cur.execute('''
             SELECT
+                a.id AS absensi_id,
                 a.karyawan_id, a.nip, k.nama, d.nama AS divisi,
                 a.tanggal, a.check_in, a.check_out,
                 a.confidence_in, a.confidence_out, a.location,
-                sm.nama_shift, sm.jam_masuk, sm.jam_pulang, sm.toleransi_menit
+                sm.nama_shift, sm.jam_masuk, sm.jam_pulang, sm.toleransi_menit,
+                sm.melewati_tengah_malam
             FROM absensi a
             JOIN karyawan k ON k.id = a.karyawan_id
             LEFT JOIN divisi d ON d.id = k.divisi_id
@@ -593,16 +651,38 @@ def get_absensi_range(tgl_awal: str, tgl_akhir: str):
         rows = cur.fetchall()
         cur.close(); conn.close()
 
-        def hitung_status(check_in, jam_masuk, toleransi):
+        def hitung_status(check_in, jam_masuk, jam_pulang, toleransi, melewati_tengah_malam):
+            """
+            Tentukan status kehadiran berdasarkan check_in vs jendela waktu shift.
+
+            Menangani shift yang melewati tengah malam (mis. 23:00-07:00) dengan
+            mengecek 2 kemungkinan occurrence shift relatif ke tanggal check_in:
+            occurrence yang mulai hari yang sama, dan occurrence yang mulai
+            sehari sebelumnya. Kalau check_in tidak masuk ke jendela occurrence
+            manapun, dianggap 'Anomali Jadwal' (data perlu dicek manual) alih-alih
+            keliru ditandai 'Tepat Waktu'.
+            """
             if not check_in or not jam_masuk:
                 return '-'
-            from datetime import datetime, timedelta
-            batas = (datetime.combine(check_in.date(), jam_masuk)
-                     + timedelta(minutes=toleransi or 0))
-            if check_in <= batas:
-                return 'Tepat Waktu'
-            selisih = int((check_in - batas).total_seconds() / 60)
-            return f'Terlambat {selisih} mnt'
+            toleransi = toleransi or 0
+            for delta_hari in (0, -1):
+                tgl_mulai    = check_in.date() + timedelta(days=delta_hari)
+                start_dt     = datetime.combine(tgl_mulai, jam_masuk)
+                window_start = start_dt - timedelta(hours=2)
+                if jam_pulang:
+                    tgl_akhir_shift = tgl_mulai + timedelta(days=1) if melewati_tengah_malam else tgl_mulai
+                    end_dt   = datetime.combine(tgl_akhir_shift, jam_pulang)
+                    deadline = end_dt + timedelta(minutes=toleransi)
+                else:
+                    deadline = start_dt + timedelta(minutes=toleransi)
+
+                if window_start <= check_in <= deadline:
+                    batas = start_dt + timedelta(minutes=toleransi)
+                    if check_in <= batas:
+                        return 'Tepat Waktu'
+                    selisih = int((check_in - batas).total_seconds() / 60)
+                    return f'Terlambat {selisih} mnt'
+            return 'Anomali Jadwal'
 
         result = []
         for r in rows:
@@ -612,10 +692,11 @@ def get_absensi_range(tgl_awal: str, tgl_akhir: str):
             jam_masuk  = r['jam_masuk']
             jam_pulang = r['jam_pulang']
             toleransi  = r['toleransi_menit']
+            melewati_malam = r['melewati_tengah_malam']
             jam_masuk_str  = str(jam_masuk)[:5]  if jam_masuk  else '-'
             jam_pulang_str = str(jam_pulang)[:5] if jam_pulang else '-'
 
-            status = hitung_status(r['check_in'], jam_masuk, toleransi)
+            status = hitung_status(r['check_in'], jam_masuk, jam_pulang, toleransi, melewati_malam)
 
             # Hitung durasi (detik) untuk kolom Time
             check_in_ts = int(r['check_in'].timestamp()) if r['check_in'] else None
@@ -632,6 +713,7 @@ def get_absensi_range(tgl_awal: str, tgl_akhir: str):
                 return f"{h:02d}:{m:02d}:{s:02d}"
 
             result.append({
+                'absensi_id': r['absensi_id'],
                 'tanggal':    tgl_str,
                 'nip':        nip_val,
                 'nama':       r['nama'],
@@ -1539,6 +1621,78 @@ def hapus_izin_sakit(izin_id: int) -> dict:
         return {'success': False, 'msg': str(e)}
 
 
+# ── EDIT / HAPUS ABSENSI (Admin) ─────────────────────────────────────────────
+
+def get_absensi_by_id(absensi_id: int) -> dict:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur.execute('''
+            SELECT a.id, a.karyawan_id, k.nama, a.tanggal,
+                   a.check_in, a.check_out, a.location, a.shift_id
+            FROM absensi a JOIN karyawan k ON k.id = a.karyawan_id
+            WHERE a.id = %s
+        ''', (absensi_id,))
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        if not row:
+            return None
+        r = dict(row)
+        r['check_in_str']  = r['check_in'].strftime('%H:%M')  if r['check_in']  else ''
+        r['check_out_str'] = r['check_out'].strftime('%H:%M') if r['check_out'] else ''
+        r['tanggal_str']   = r['tanggal'].strftime('%Y-%m-%d') if r['tanggal'] else ''
+        return r
+    except Exception as e:
+        print(f'[ERROR] get_absensi_by_id: {e}')
+        return None
+
+
+def edit_absensi(absensi_id: int, tanggal: str, check_in: str,
+                 check_out: str, location: str, admin_id) -> dict:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        check_in_dt  = datetime.strptime(f"{tanggal} {check_in}",  "%Y-%m-%d %H:%M") if check_in  else None
+        check_out_dt = datetime.strptime(f"{tanggal} {check_out}", "%Y-%m-%d %H:%M") if check_out else None
+        cur.execute('''
+            UPDATE absensi
+            SET tanggal=%s, check_in=%s, check_out=%s, location=%s,
+                waktu=COALESCE(%s, check_in)
+            WHERE id=%s
+        ''', (tanggal, check_in_dt, check_out_dt, location or None,
+              check_out_dt or check_in_dt, absensi_id))
+        conn.commit(); cur.close(); conn.close()
+        _append_audit_log('admin_edit_absensi', {
+            'absensi_id': absensi_id, 'tanggal': tanggal,
+            'check_in': check_in, 'check_out': check_out,
+            'edited_by': admin_id, 'success': True
+        })
+        return {'success': True, 'msg': 'Data absensi berhasil diupdate'}
+    except Exception as e:
+        _append_audit_log('admin_edit_absensi', {'absensi_id': absensi_id, 'success': False, 'error': str(e)})
+        return {'success': False, 'msg': str(e)}
+
+
+def hapus_absensi(absensi_id: int, admin_id) -> dict:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute('SELECT karyawan_id, tanggal, check_in FROM absensi WHERE id=%s', (absensi_id,))
+        row = cur.fetchone()
+        cur.execute('DELETE FROM absensi WHERE id=%s', (absensi_id,))
+        conn.commit(); cur.close(); conn.close()
+        _append_audit_log('admin_hapus_absensi', {
+            'absensi_id': absensi_id,
+            'karyawan_id': row[0] if row else None,
+            'tanggal': str(row[1]) if row else None,
+            'deleted_by': admin_id, 'success': True
+        })
+        return {'success': True, 'msg': 'Data absensi berhasil dihapus'}
+    except Exception as e:
+        _append_audit_log('admin_hapus_absensi', {'absensi_id': absensi_id, 'success': False, 'error': str(e)})
+        return {'success': False, 'msg': str(e)}
+
+
 def get_shift_aktif_karyawan(karyawan_id: int) -> dict:
     try:
         conn = get_db_connection()
@@ -1625,3 +1779,34 @@ def hapus_bonus(bonus_id: int) -> dict:
         return {'success': True, 'msg': 'Bonus bulanan berhasil dihapus'}
     except Exception as e:
         return {'success': False, 'msg': str(e)}
+
+def get_shift_karyawan_tanggal(tanggal: str = None):
+    """List shift assignment karyawan untuk tanggal tertentu (default hari ini).
+    Beda dengan get_shift_karyawan(): ini bisa cek tanggal spesifik, bukan cuma 'aktif sekarang'."""
+    if not tanggal:
+        tanggal = date.today().isoformat()
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur.execute('''
+            SELECT k.id AS karyawan_id, k.nama, k.nip, dv.nama AS divisi,
+                   sk.id AS sk_id, sm.id AS shift_id, sm.nama_shift,
+                   sm.jam_masuk, sm.jam_pulang
+            FROM karyawan k
+            LEFT JOIN divisi dv ON dv.id = k.divisi_id
+            LEFT JOIN shift_karyawan sk
+                ON sk.karyawan_id = k.id
+                AND sk.berlaku_dari <= %s
+                AND (sk.berlaku_sampai IS NULL OR sk.berlaku_sampai >= %s)
+            LEFT JOIN shift_master sm ON sm.id = sk.shift_id
+            ORDER BY k.nama
+        ''', (tanggal, tanggal))
+        rows = [dict(r) for r in cur.fetchall()]
+        cur.close(); conn.close()
+        for r in rows:
+            if r['jam_masuk']:  r['jam_masuk']  = str(r['jam_masuk'])[:5]
+            if r['jam_pulang']: r['jam_pulang'] = str(r['jam_pulang'])[:5]
+        return rows
+    except Exception as e:
+        print(f"[ERROR] get_shift_karyawan_tanggal: {e}")
+        return []
