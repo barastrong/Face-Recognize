@@ -30,6 +30,7 @@ from face_engine import (
     get_lembur_rate_list, upsert_lembur_rate, hapus_lembur_rate,
     get_laporan_gaji,
     get_izin_sakit_list, tambah_izin_sakit, edit_izin_sakit, hapus_izin_sakit,
+    get_tanggal_data_terawal,
     get_divisi_list, tambah_divisi, edit_divisi, hapus_divisi,
     get_bonus_list, upsert_bonus, hapus_bonus,
     get_absensi_by_id, edit_absensi, hapus_absensi,
@@ -529,7 +530,7 @@ def admin_laporan():
 @app.route('/admin/laporan-gaji/pdf/<int:karyawan_id>')
 @admin_required
 def admin_slip_gaji_pdf(karyawan_id):
-    tgl_awal  = request.args.get('dari',   (date.today().replace(day=1)).isoformat())
+    tgl_awal  = request.args.get('dari',   _default_rentang_gaji())
     tgl_akhir = request.args.get('sampai', date.today().isoformat())
     data = get_laporan_gaji(tgl_awal, tgl_akhir)
     row  = next((d for d in data if d['karyawan_id'] == karyawan_id), None)
@@ -1056,10 +1057,20 @@ def admin_hapus_lembur_rate(rate_id):
 
 
 # ── Admin Laporan Gaji ────────────────────────────────────────────────────────
+
+def _default_rentang_gaji():
+    """Default rentang Laporan Gaji: dari data paling awal (kalau ada),
+    supaya lembur/absensi yang sudah approval tidak hilang gara-gara filter."""
+    terawal = get_tanggal_data_terawal()
+    if terawal:
+        return terawal.isoformat()
+    return (date.today().replace(day=1)).isoformat()
+
+
 @app.route('/admin/laporan-gaji')
 @admin_required
 def admin_laporan_gaji():
-    tgl_awal  = request.args.get('dari',   (date.today().replace(day=1)).isoformat())
+    tgl_awal  = request.args.get('dari',   _default_rentang_gaji())
     tgl_akhir = request.args.get('sampai', date.today().isoformat())
     data = get_laporan_gaji(tgl_awal, tgl_akhir)
     return render_template('admin/admin_laporan_gaji.html',
@@ -1069,7 +1080,7 @@ def admin_laporan_gaji():
 @app.route('/admin/laporan-gaji/export')
 @admin_required
 def admin_export_gaji():
-    tgl_awal  = request.args.get('dari',   (date.today().replace(day=1)).isoformat())
+    tgl_awal  = request.args.get('dari',   _default_rentang_gaji())
     tgl_akhir = request.args.get('sampai', date.today().isoformat())
     data = get_laporan_gaji(tgl_awal, tgl_akhir)
     df = pd.DataFrame([{

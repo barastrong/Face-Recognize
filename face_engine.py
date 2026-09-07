@@ -627,6 +627,26 @@ def _cari_occurrence_shift(check_in, jam_masuk, jam_pulang, toleransi, melewati_
     return None
 
 
+def get_tanggal_data_terawal():
+    """Tanggal paling awal dari data absensi / izin / lembur (utk default filter laporan).
+    Kalau tidak ada data sama sekali, return None."""
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute("SELECT MIN(tanggal) FROM absensi")
+        min_absen = cur.fetchone()[0]
+        cur.execute("SELECT MIN(tanggal) FROM overtime_request")
+        min_ot = cur.fetchone()[0]
+        cur.execute("SELECT MIN(tanggal) FROM izin_sakit")
+        min_izin = cur.fetchone()[0]
+        cur.close(); conn.close()
+        dates = [d for d in (min_absen, min_ot, min_izin) if d]
+        return min(dates) if dates else None
+    except Exception as e:
+        print(f"[ERROR] get_tanggal_data_terawal: {e}")
+        return None
+
+
 def hitung_pulang_awal(check_in, check_out, jam_masuk, jam_pulang,
                        toleransi, melewati_tengah_malam=False):
     """
