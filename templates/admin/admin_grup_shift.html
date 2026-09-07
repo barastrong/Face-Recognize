@@ -1,0 +1,315 @@
+{% extends "base.html" %}
+{% block title %}Grup Shift · Face ID{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-diagram-3-fill" style="color:var(--accent);"></i> Grup Shift</h1>
+    <div class="page-sub">Kelola grup rotasi shift mingguan karyawan (siklus 4 minggu).</div>
+  </div>
+  <button class="btn-accent" onclick="showModal('modalTambahGrup')">
+    <i class="bi bi-plus-circle"></i> Tambah Grup
+  </button>
+</div>
+
+<!-- Tabel Grup -->
+<div class="card p-4 mb-4">
+  <div class="card-header-custom">
+    <span class="card-title-text"><i class="bi bi-table"></i> Daftar Grup Shift</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table" data-rows-per-page="10">
+      <thead>
+        <tr>
+          <th>Nama Grup</th>
+          <th>Tanggal Mulai Siklus</th>
+          <th>Pola Rotasi (M1 → M2 → M3 → M4)</th>
+          <th>Jumlah Anggota</th>
+          <th>Keterangan</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for g in grups %}
+        <tr>
+          <td><strong>Grup {{ g.nama_grup }}</strong></td>
+          <td class="td-muted">{{ g.tanggal_mulai }}</td>
+          <td>
+            {% if g.pola | length == 4 %}
+            <div class="d-flex gap-1 flex-wrap">
+              {% for p in g.pola | sort(attribute='minggu_ke') %}
+              <span class="status-badge badge-masuk">M{{ p.minggu_ke }}: {{ p.nama_shift }}</span>
+              {% endfor %}
+            </div>
+            {% else %}
+            <span class="td-muted">Belum diset</span>
+            {% endif %}
+          </td>
+          <td>
+            <span class="status-badge badge-admin">{{ g.jumlah_anggota }} karyawan</span>
+          </td>
+          <td class="td-muted">{{ g.keterangan or '-' }}</td>
+          <td>
+            <div class="d-flex gap-1">
+              <button class="btn-ghost btn-sm-icon" onclick="openEditPola({{ g.id }}, '{{ g.nama_grup }}')">
+                <i class="bi bi-pencil"></i> Pola
+              </button>
+              <button class="btn-ghost btn-sm-icon" onclick="openAnggota({{ g.id }}, '{{ g.nama_grup }}')">
+                <i class="bi bi-people"></i> Anggota
+              </button>
+              <form method="POST" action="{{ url_for('admin_hapus_grup_shift', grup_id=g.id) }}"
+                    onsubmit="return confirm('Hapus Grup {{ g.nama_grup }}? Semua anggota dan pola akan ikut terhapus.')">
+                <button class="btn-danger-soft btn-sm-icon" type="submit"><i class="bi bi-trash"></i></button>
+              </form>
+            </div>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="6" class="td-muted text-center">Belum ada grup shift.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Tabel Anggota per Grup -->
+{% for g in grups %}
+<div class="card p-4 mb-4" id="tabelAnggota{{ g.id }}" style="display:none;">
+  <div class="card-header-custom">
+    <span class="card-title-text"><i class="bi bi-people"></i> Anggota Grup {{ g.nama_grup }}</span>
+    <button class="btn-ghost btn-sm-icon" onclick="document.getElementById('tabelAnggota{{ g.id }}').style.display='none'">
+      <i class="bi bi-x"></i> Tutup
+    </button>
+  </div>
+  <!-- Tambah anggota multiselect -->
+  <form method="POST" action="{{ url_for('admin_set_anggota_grup_shift', grup_id=g.id) }}"
+        class="d-flex gap-2 mb-3" id="formAnggota{{ g.id }}">
+    <div style="position:relative;flex:1;max-width:400px;" id="msWrapG{{ g.id }}">
+      <div onclick="toggleMsG({{ g.id }})"
+           style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;
+                  border:1px solid var(--border);border-radius:8px;padding:.5rem .75rem;
+                  background:#fff;min-height:40px;user-select:none;">
+        <span id="msLabelG{{ g.id }}" style="color:#6c757d;font-size:.875rem;">— Tambah Karyawan ke Grup —</span>
+        <i class="bi bi-chevron-down" id="msChevronG{{ g.id }}" style="font-size:.75rem;transition:.2s;"></i>
+      </div>
+      <div id="msDropG{{ g.id }}"
+           style="display:none;position:absolute;z-index:9999;width:100%;top:calc(100% + 4px);
+                  border:1px solid #dee2e6;border-radius:8px;background:#ffffff;
+                  box-shadow:0 4px 16px rgba(0,0,0,.18);overflow:hidden;">
+        <div style="padding:.5rem;border-bottom:1px solid #dee2e6;">
+          <input type="text" placeholder="Cari karyawan..."
+                 oninput="filterMsG({{ g.id }}, this.value)"
+                 style="width:100%;border:1px solid #dee2e6;border-radius:6px;
+                        padding:.35rem .6rem;font-size:.85rem;background:#f8f9fa;
+                        color:#212529;outline:none;">
+        </div>
+        <label style="display:flex;align-items:center;gap:.5rem;padding:.45rem .75rem;
+                      border-bottom:1px solid #dee2e6;cursor:pointer;font-size:.85rem;
+                      color:#6c757d;background:#fff;">
+          <input type="checkbox" id="msAllG{{ g.id }}" onchange="toggleAllG({{ g.id }}, this)"> Pilih Semua
+        </label>
+        <div id="msListG{{ g.id }}" style="max-height:200px;overflow-y:auto;background:#fff;">
+          {% for k in karyawan %}
+          <label class="ms-item-g{{ g.id }}"
+                 style="display:flex;align-items:center;gap:.5rem;padding:.4rem .75rem;
+                        cursor:pointer;font-size:.875rem;color:#212529;background:#fff;">
+            <input type="checkbox" class="ms-cb-g{{ g.id }}" value="{{ k.id }}"
+                   data-label="{{ k.nama }}{% if k.nip != '-' %} ({{ k.nip }}){% endif %}"
+                   onchange="updateMsG({{ g.id }})">
+            {{ k.nama }}{% if k.nip != '-' %} <span style="color:#6c757d;font-size:.8rem;">({{ k.nip }})</span>{% endif %}
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+    <div id="msHiddenG{{ g.id }}"></div>
+    <button class="btn-accent" type="submit"><i class="bi bi-person-plus"></i> Tambah</button>
+  </form>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr><th>Nama</th><th>NIP</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for a in g.anggota %}
+        <tr>
+          <td>{{ a.nama }}</td>
+          <td class="td-muted">{{ a.nip or '-' }}</td>
+          <td>
+            <form method="POST" action="{{ url_for('admin_hapus_anggota_grup_shift', anggota_id=a.anggota_id) }}"
+                  onsubmit="return confirm('Hapus {{ a.nama }} dari grup?')">
+              <button class="btn-danger-soft btn-sm-icon" type="submit"><i class="bi bi-person-dash"></i> Hapus</button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="3" class="td-muted text-center">Belum ada anggota.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endfor %}
+
+<!-- Modal Tambah Grup -->
+<div class="shift-modal-backdrop" id="modalTambahGrup">
+  <div class="shift-modal">
+    <div class="shift-modal-title"><i class="bi bi-plus-circle" style="color:var(--accent);"></i> Tambah Grup Shift</div>
+    <div class="shift-modal-sub">Buat grup baru untuk rotasi shift mingguan.</div>
+    <form method="POST" action="{{ url_for('admin_tambah_grup_shift') }}">
+      <div class="mb-3">
+        <label class="form-label">Nama Grup *</label>
+        <input class="form-input" type="text" name="nama_grup" placeholder="Contoh: A, B, C" required>
+      </div>
+      <div class="mb-3">
+        <label class="form-label">Tanggal Mulai Siklus *
+          <span class="td-muted" style="font-size:.75rem;">(Senin minggu pertama siklus)</span>
+        </label>
+        <input class="form-input" type="date" name="tanggal_mulai" required>
+      </div>
+      <div class="mb-4">
+        <label class="form-label">Keterangan</label>
+        <input class="form-input" type="text" name="keterangan" placeholder="Opsional">
+      </div>
+      <div class="d-flex gap-2 justify-content-end">
+        <button type="button" class="btn-ghost" onclick="hideModal('modalTambahGrup')">Batal</button>
+        <button type="submit" class="btn-accent"><i class="bi bi-save"></i> Buat Grup</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Modal Edit Pola -->
+<div class="shift-modal-backdrop" id="modalEditPola">
+  <div class="shift-modal">
+    <div class="shift-modal-title"><i class="bi bi-pencil" style="color:var(--accent);"></i> Set Pola Rotasi — Grup <span id="polaGrupNama"></span></div>
+    <div class="shift-modal-sub">Tentukan shift untuk setiap minggu dalam siklus 4 minggu.</div>
+    {% for g in grups %}
+    <form method="POST" action="{{ url_for('admin_set_pola_grup_shift', grup_id=g.id) }}"
+          id="formPola{{ g.id }}" style="display:none;">
+      {% for minggu in range(1, 5) %}
+      {% set pola_item = g.pola | selectattr('minggu_ke', 'equalto', minggu) | first | default(None) %}
+      <div class="mb-3">
+        <label class="form-label">Minggu {{ minggu }} *</label>
+        <select class="form-input" name="shift_{{ minggu }}" required>
+          <option value="">— Pilih Shift —</option>
+          {% for s in shifts %}
+          <option value="{{ s.id }}" {% if pola_item and pola_item.shift_id == s.id %}selected{% endif %}>
+            {{ s.nama_shift }} ({{ s.jam_masuk }} - {{ s.jam_pulang }})
+          </option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endfor %}
+      <div class="d-flex gap-2 justify-content-end mt-2">
+        <button type="button" class="btn-ghost" onclick="hideModal('modalEditPola')">Batal</button>
+        <button type="submit" class="btn-accent"><i class="bi bi-save"></i> Simpan Pola</button>
+      </div>
+    </form>
+    {% endfor %}
+  </div>
+</div>
+
+<script>
+function showModal(id) { document.getElementById(id).classList.add('show'); }
+function hideModal(id) { document.getElementById(id).classList.remove('show'); }
+
+document.querySelectorAll('.shift-modal-backdrop').forEach(function(el) {
+  el.addEventListener('click', function(e) {
+    if (e.target === el) el.classList.remove('show');
+  });
+});
+
+function openEditPola(grupId, nama) {
+  document.getElementById('polaGrupNama').textContent = nama;
+  document.querySelectorAll('[id^="formPola"]').forEach(function(f) { f.style.display = 'none'; });
+  var form = document.getElementById('formPola' + grupId);
+  if (form) form.style.display = 'block';
+  showModal('modalEditPola');
+}
+
+function openAnggota(grupId, nama) {
+  document.querySelectorAll('[id^="tabelAnggota"]').forEach(function(el) { el.style.display = 'none'; });
+  var el = document.getElementById('tabelAnggota' + grupId);
+  if (el) {
+    el.style.display = 'block';
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+}
+
+/* ── Multiselect per grup ── */
+function toggleMsG(gid) {
+  var dd = document.getElementById('msDropG' + gid);
+  var ch = document.getElementById('msChevronG' + gid);
+  var open = dd.style.display === 'block';
+  dd.style.display = open ? 'none' : 'block';
+  ch.style.transform = open ? '' : 'rotate(180deg)';
+}
+
+document.addEventListener('click', function(e) {
+  document.querySelectorAll('[id^="msWrapG"]').forEach(function(wrap) {
+    if (!wrap.contains(e.target)) {
+      var gid = wrap.id.replace('msWrapG', '');
+      var dd = document.getElementById('msDropG' + gid);
+      if (dd) dd.style.display = 'none';
+      var ch = document.getElementById('msChevronG' + gid);
+      if (ch) ch.style.transform = '';
+    }
+  });
+});
+
+function updateMsG(gid) {
+  var checked = [...document.querySelectorAll('.ms-cb-g' + gid + ':checked')];
+  var total   = document.querySelectorAll('.ms-cb-g' + gid).length;
+  var label   = document.getElementById('msLabelG' + gid);
+  var allCb   = document.getElementById('msAllG' + gid);
+
+  label.style.color = checked.length ? '#212529' : '#6c757d';
+  label.textContent = checked.length === 0
+    ? '\u2014 Tambah Karyawan ke Grup \u2014'
+    : checked.length === 1
+      ? checked[0].dataset.label
+      : checked.length + ' karyawan dipilih';
+
+  allCb.checked       = checked.length === total;
+  allCb.indeterminate = checked.length > 0 && checked.length < total;
+
+  document.getElementById('msHiddenG' + gid).innerHTML =
+    checked.map(function(cb) {
+      return '<input type="hidden" name="karyawan_id" value="' + cb.value + '">';
+    }).join('');
+}
+
+function toggleAllG(gid, cb) {
+  document.querySelectorAll('.ms-item-g' + gid).forEach(function(el) {
+    if (el.style.display !== 'none') {
+      el.querySelector('input[type=checkbox]').checked = cb.checked;
+    }
+  });
+  updateMsG(gid);
+}
+
+function filterMsG(gid, q) {
+  q = q.toLowerCase();
+  document.querySelectorAll('.ms-item-g' + gid).forEach(function(el) {
+    el.style.display = el.textContent.toLowerCase().includes(q) ? '' : 'none';
+  });
+}
+
+/* Hover effect */
+document.querySelectorAll('[class^="ms-item-g"]').forEach(function(el) {
+  el.addEventListener('mouseover', function() { el.style.background = '#f0f4ff'; });
+  el.addEventListener('mouseout',  function() { el.style.background = '#fff'; });
+});
+
+/* Validasi submit */
+document.querySelectorAll('[id^="formAnggota"]').forEach(function(form) {
+  form.addEventListener('submit', function(e) {
+    var gid = form.id.replace('formAnggota', '');
+    if (!document.querySelector('.ms-cb-g' + gid + ':checked')) {
+      e.preventDefault();
+      alert('Pilih minimal 1 karyawan.');
+    }
+  });
+});
+</script>
+{% endblock %}

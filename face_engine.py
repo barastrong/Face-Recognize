@@ -533,7 +533,9 @@ def get_absensi_hari_ini():
                 a.location,
                 sm.nama_shift,
                 sm.jam_masuk,
-                sm.jam_pulang
+                sm.jam_pulang,
+                sm.melewati_tengah_malam,
+                sm.toleransi_menit
             FROM absensi a
             JOIN karyawan k ON k.id = a.karyawan_id
             LEFT JOIN shift_master sm ON sm.id = a.shift_id
@@ -555,6 +557,12 @@ def get_absensi_hari_ini():
             jam_masuk  = str(r["jam_masuk"])[:5] if r["jam_masuk"] else "-"
             jam_pulang = str(r["jam_pulang"])[:5] if r["jam_pulang"] else "-"
 
+            # Deteksi pulang lebih awal dari jam pulang shift
+            pa, pa_menit = hitung_pulang_awal(
+                r["check_in"], r["check_out"], r["jam_masuk"], r["jam_pulang"],
+                r["toleransi_menit"], r["melewati_tengah_malam"])
+            pa_fmt = _fmt_pulang_awal(pa_menit) if pa else "-"
+
             result.append({
                 "absensi_id": r["absensi_id"],
                 "nama": r["nama"],
@@ -567,6 +575,8 @@ def get_absensi_hari_ini():
                 "nama_shift": nama_shift,
                 "jam_shift_masuk": jam_masuk,
                 "jam_shift_pulang": jam_pulang,
+                "pulang_awal": pa,
+                "pulang_awal_fmt": pa_fmt,
             })
 
             if r["check_out"]:
@@ -582,6 +592,8 @@ def get_absensi_hari_ini():
                     "nama_shift": nama_shift,
                     "jam_shift_masuk": jam_masuk,
                     "jam_shift_pulang": jam_pulang,
+                    "pulang_awal": pa,
+                    "pulang_awal_fmt": pa_fmt,
                 })
 
         return sorted(result, key=lambda x: x["waktu"])
@@ -590,44 +602,61 @@ def get_absensi_hari_ini():
         print(f"[ERROR] get_absensi_hari_ini: {e}")
         return []
 
-# def get_absensi_hari_ini():
-#     tanggal = date.today()
-#     try:
-#         conn = get_db_connection()
-#         cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-#         cur.execute('''
-#             SELECT a.karyawan_id, a.nip, k.nama, a.check_in, a.check_out,
-#                    a.confidence_in, a.confidence_out, a.location
-#             FROM absensi a
-#             JOIN karyawan k ON k.id = a.karyawan_id
-#             WHERE a.tanggal = %s
-#             ORDER BY a.check_in
-#         ''', (tanggal,))
-#         rows = cur.fetchall()
-#         cur.close(); conn.close()
 
-#         result = []
-#         for r in rows:
-#             nip_val = r["nip"] or str(r["karyawan_id"])
-#             result.append({
-#                 "nama":       r["nama"], "nip": nip_val,
-#                 "tipe":       "masuk",
-#                 "waktu":      r["check_in"].strftime("%Y-%m-%d %H:%M:%S"),
-#                 "confidence": round(r["confidence_in"] or 0, 4),
-#                 "location":   r["location"] or "",
-#             })
-#             if r["check_out"]:
-#                 result.append({
-#                     "nama":       r["nama"], "nip": nip_val,
-#                     "tipe":       "pulang",
-#                     "waktu":      r["check_out"].strftime("%Y-%m-%d %H:%M:%S"),
-#                     "confidence": round(r["confidence_out"] or 0, 4),
-#                     "location":   r["location"] or "",
-#                 })
-#         return sorted(result, key=lambda x: x["waktu"])
-#     except Exception as e:
-#         print(f"[ERROR] get_absensi_hari_ini: {e}")
-#         return []
+def _cari_occurrence_shift(check_in, jam_masuk, jam_pulang, toleransi, melewati_tengah_malam):
+    """
+    Cari occurrence shift yang cocok dengan check_in (delta 0 atau -1 hari).
+    Return tuple (start_dt, end_dt) atau None. end_dt None kalau jam_pulang kosong.
+    """
+    if not check_in or not jam_masuk:
+        return None
+    toleransi = toleransi or 0
+    for delta_hari in (0, -1):
+        tgl_mulai    = check_in.date() + timedelta(days=delta_hari)
+        start_dt     = datetime.combine(tgl_mulai, jam_masuk)
+        window_start = start_dt - timedelta(hours=2)
+        if jam_pulang:
+            tgl_akhir_shift = tgl_mulai + timedelta(days=1) if melewati_tengah_malam else tgl_mulai
+            end_dt   = datetime.combine(tgl_akhir_shift, jam_pulang)
+            deadline = end_dt + timedelta(minutes=toleransi)
+        else:
+            end_dt   = None
+            deadline = start_dt + timedelta(minutes=toleransi)
+        if window_start <= check_in <= deadline:
+            return (start_dt, end_dt)
+    return None
+
+
+def hitung_pulang_awal(check_in, check_out, jam_masuk, jam_pulang,
+                       toleransi, melewati_tengah_malam=False):
+    """
+    Deteksi pulang lebih awal dari jam pulang shift.
+    Return (bool, menit_lebih_awal). Menangani shift yang melewati tengah malam
+    (mis. 23:00-07:00) dengan mencocokkan occurrence shift yang sama seperti
+    logika status kehadiran (delta 0 atau -1 hari relatif ke check_in).
+    """
+    if not check_in or not check_out or not jam_pulang:
+        return (False, 0)
+    occ = _cari_occurrence_shift(check_in, jam_masuk, jam_pulang, toleransi, melewati_tengah_malam)
+    if not occ or occ[1] is None:
+        return (False, 0)
+    end_dt = occ[1]
+    if check_out < end_dt:
+        menit = int((end_dt - check_out).total_seconds() // 60)
+        return (True, menit)
+    return (False, 0)
+
+
+def _fmt_pulang_awal(menit):
+    if not menit:
+        return "-"
+    j, m = divmod(menit, 60)
+    if j and m:
+        return f"{j}j {m}m"
+    if j:
+        return f"{j}j"
+    return f"{m} mnt"
+
 
 def get_absensi_range(tgl_awal: str, tgl_akhir: str):
     try:
@@ -637,7 +666,7 @@ def get_absensi_range(tgl_awal: str, tgl_akhir: str):
             SELECT
                 a.id AS absensi_id,
                 a.karyawan_id, a.nip, k.nama, d.nama AS divisi,
-                a.tanggal, a.check_in, a.check_out,
+                a.tanggal, a.check_in, a.check_out, a.shift_id,
                 a.confidence_in, a.confidence_out, a.location,
                 sm.nama_shift, sm.jam_masuk, sm.jam_pulang, sm.toleransi_menit,
                 sm.melewati_tengah_malam
@@ -698,6 +727,12 @@ def get_absensi_range(tgl_awal: str, tgl_akhir: str):
 
             status = hitung_status(r['check_in'], jam_masuk, jam_pulang, toleransi, melewati_malam)
 
+            # Deteksi pulang lebih awal dari jam pulang shift
+            pulang_awal, pa_menit = hitung_pulang_awal(
+                r['check_in'], r['check_out'], jam_masuk, jam_pulang,
+                toleransi, melewati_malam)
+            pa_fmt = _fmt_pulang_awal(pa_menit) if pulang_awal else '-'
+
             # Hitung durasi (detik) untuk kolom Time
             check_in_ts = int(r['check_in'].timestamp()) if r['check_in'] else None
             if r['check_in'] and r['check_out']:
@@ -718,6 +753,7 @@ def get_absensi_range(tgl_awal: str, tgl_akhir: str):
                 'nip':        nip_val,
                 'nama':       r['nama'],
                 'divisi':     r['divisi'] or '-',
+                'shift_id':   r['shift_id'],
                 'nama_shift': nama_shift,
                 'jam_shift_masuk':  jam_masuk_str,
                 'jam_shift_pulang': jam_pulang_str,
@@ -727,6 +763,9 @@ def get_absensi_range(tgl_awal: str, tgl_akhir: str):
                 'durasi_detik': durasi_detik,
                 'durasi_fmt':   _fmt_durasi(durasi_detik),
                 'status':     status,
+                'pulang_awal': pulang_awal,
+                'pulang_awal_menit': pa_menit,
+                'pulang_awal_fmt': pa_fmt,
                 'lupa_absen': bool(r['check_in'] and not r['check_out']),
                 'location':   r['location'] or '-',
                 # compat lama
@@ -997,7 +1036,8 @@ def get_absensi_karyawan(karyawan_id: int, limit: int = 30) -> list:
         cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
         cur.execute('''
             SELECT a.tanggal, a.check_in, a.check_out, a.location,
-                   k.nip, sm.nama_shift, sm.jam_masuk, sm.jam_pulang
+                   k.nip, sm.nama_shift, sm.jam_masuk, sm.jam_pulang,
+                   sm.toleransi_menit, sm.melewati_tengah_malam
             FROM absensi a
             LEFT JOIN karyawan k ON k.id = a.karyawan_id
             LEFT JOIN shift_master sm ON sm.id = a.shift_id
@@ -1020,11 +1060,17 @@ def get_absensi_karyawan(karyawan_id: int, limit: int = 30) -> list:
                 durasi = f"{h:02d}:{m:02d}:{s:02d}"
             else:
                 durasi = None
-            # status: Lupa Absen jika check_in ada tapi check_out tidak
+            # status: Lupa Absen jika check_in ada tapi check_out tidak;
+            # Pulang Awal jika checkout sebelum jam pulang shift
+            pulang_awal, pa_menit = hitung_pulang_awal(
+                ci, co, r['jam_masuk'], r['jam_pulang'],
+                r['toleransi_menit'], r['melewati_tengah_malam'])
             if ci and not co:
                 status_absen = 'Lupa Absen'
             elif not ci:
                 status_absen = 'Tidak Hadir'
+            elif pulang_awal:
+                status_absen = 'Pulang Awal'
             else:
                 status_absen = 'Selesai'
             result.append({
@@ -1038,6 +1084,8 @@ def get_absensi_karyawan(karyawan_id: int, limit: int = 30) -> list:
                 'location':   r['location'] or '-',
                 'nip':        nip_val,
                 'status_absen': status_absen,
+                'pulang_awal': pulang_awal,
+                'pulang_awal_fmt': _fmt_pulang_awal(pa_menit) if pulang_awal else '-',
             })
         return result
     except Exception as e:
@@ -1391,19 +1439,22 @@ def hapus_lembur_rate(rate_id: int) -> dict:
 def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
     """
     Hitung laporan gaji per karyawan dalam rentang tanggal.
-    Kolom: nama, divisi, gaji_harian, hari_masuk, izin_sakit, lupa_absen,
-           telat_pulang_cepat, lembur_jam, gaji_kotor,
-           potongan_izin, potongan_lupa_absen, potongan_terlambat, bonus_lembur, total_terima
+    Gaji harian DIPRORATA sesuai jam kerja aktual vs jam kerja normal shift:
+        gaji_hari = (gaji_harian / jam_normal_shift) * jam_kerja_dibayar
+    Jam kerja dibayar = min(durasi_aktual, jam_normal_shift) -> kelebihan jam
+    dianggap lembur dan dibayar terpisah lewat overtime_request yang approved.
+    Selisih (jam_normal - durasi_aktual) dicatat sebagai "pulang cepat".
     """
     try:
         conn = get_db_connection()
         cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
 
-        # Ambil semua absensi dalam range
+        # Ambil semua absensi dalam range (+ melewati_tengah_malam utk hitung durasi shift normal)
         cur.execute('''
             SELECT a.karyawan_id, k.nama, k.nip, k.divisi_id, d.nama AS divisi,
                    a.tanggal, a.check_in, a.check_out,
-                   sm.jam_masuk, sm.jam_pulang, sm.toleransi_menit
+                   sm.jam_masuk, sm.jam_pulang, sm.toleransi_menit,
+                   sm.melewati_tengah_malam
             FROM absensi a
             JOIN karyawan k ON k.id = a.karyawan_id
             LEFT JOIN divisi d ON d.id = k.divisi_id
@@ -1413,7 +1464,7 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
         ''', (tgl_awal, tgl_akhir))
         absensi_rows = cur.fetchall()
 
-        # Ambil izin sakit dalam range
+        # Izin sakit
         cur.execute('''
             SELECT karyawan_id, COUNT(*) as jumlah
             FROM izin_sakit
@@ -1422,7 +1473,7 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
         ''', (tgl_awal, tgl_akhir))
         izin_map = {r['karyawan_id']: int(r['jumlah']) for r in cur.fetchall()}
 
-        # Ambil overtime approved
+        # Overtime approved
         cur.execute('''
             SELECT karyawan_id, tanggal, jam_mulai, jam_selesai
             FROM overtime_request
@@ -1431,21 +1482,21 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
         ''', (tgl_awal, tgl_akhir))
         overtime_rows = cur.fetchall()
 
-        # Ambil gaji pokok
+        # Gaji pokok per karyawan (gaji harian penuh, dasar prorata)
         cur.execute('SELECT karyawan_id, gaji_harian FROM gaji_pokok')
         gaji_map = {r['karyawan_id']: float(r['gaji_harian']) for r in cur.fetchall()}
 
-        # Ambil potongan config
+        # Potongan config
         cur.execute('SELECT jenis, nominal FROM potongan_config')
         pot_map = {r['jenis']: float(r['nominal']) for r in cur.fetchall()}
-        pot_terlambat   = pot_map.get('terlambat', 0)
-        pot_lupa_absen  = pot_map.get('lupa_absen', 0)
+        pot_terlambat  = pot_map.get('terlambat', 0)
+        pot_lupa_absen = pot_map.get('lupa_absen', 0)
 
-        # Ambil lembur rate — key by divisi_id
+        # Rate lembur per divisi
         cur.execute('SELECT divisi_id, rate_per_jam FROM lembur_rate')
         lembur_map = {r['divisi_id']: float(r['rate_per_jam']) for r in cur.fetchall()}
 
-        # Ambil bonus bulanan dalam range bulan
+        # Bonus bulanan
         cur.execute('''
             SELECT karyawan_id, SUM(nominal) as total_bonus
             FROM bonus_bulanan
@@ -1456,12 +1507,11 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
 
         cur.close(); conn.close()
 
-        # Kelompokkan overtime per karyawan
+        # Kelompokkan overtime per karyawan (dalam jam)
         ot_per_kar = {}
         for ot in overtime_rows:
             kid = ot['karyawan_id']
-            if kid not in ot_per_kar:
-                ot_per_kar[kid] = 0.0
+            ot_per_kar.setdefault(kid, 0.0)
             try:
                 from datetime import datetime as dt
                 t1 = dt.strptime(str(ot['jam_mulai'])[:5], '%H:%M')
@@ -1471,7 +1521,19 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
             except Exception:
                 pass
 
-        # Kelompokkan absensi per karyawan
+        def _jam_normal_shift(jam_masuk, jam_pulang, melewati_malam):
+            """Durasi normal shift dalam jam. Default 8 jam kalau karyawan tidak
+            punya shift terdaftar di hari itu (supaya tidak divide-by-zero / bias)."""
+            if not jam_masuk or not jam_pulang:
+                return 8.0
+            base = date.today()
+            t_masuk  = datetime.combine(base, jam_masuk)
+            t_pulang = datetime.combine(base, jam_pulang)
+            if melewati_malam or t_pulang <= t_masuk:
+                t_pulang += timedelta(days=1)
+            return max((t_pulang - t_masuk).total_seconds() / 3600, 0.01)
+
+        # Kelompokkan absensi per karyawan + PRORATA GAJI PER HARI
         kar_map = {}
         for r in absensi_rows:
             kid = r['karyawan_id']
@@ -1480,20 +1542,38 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
                     'nama': r['nama'], 'nip': r['nip'],
                     'divisi': r['divisi'] or '-', 'divisi_id': r['divisi_id'],
                     'masuk': 0, 'lupa_absen': 0, 'terlambat': 0,
+                    'gaji_kotor': 0.0,
+                    'pulang_cepat_jam': 0.0,
                 }
+
             ci = r['check_in']
             co = r['check_out']
+            gaji_harian_kar = gaji_map.get(kid, 0.0)
+            jam_normal = _jam_normal_shift(r['jam_masuk'], r['jam_pulang'], r['melewati_tengah_malam'])
+            rate_per_jam = (gaji_harian_kar / jam_normal) if jam_normal else 0.0
+
             if ci:
                 kar_map[kid]['masuk'] += 1
-                if not co:
-                    kar_map[kid]['lupa_absen'] += 1
-                # cek terlambat
+
+                # cek terlambat (tetap dihitung utk potongan, tidak pengaruhi prorata)
                 if r['jam_masuk'] and r['toleransi_menit'] is not None:
-                    from datetime import datetime as dt, timedelta
-                    batas = (dt.combine(ci.date(), r['jam_masuk'])
+                    batas = (datetime.combine(ci.date(), r['jam_masuk'])
                              + timedelta(minutes=int(r['toleransi_menit'])))
                     if ci > batas:
                         kar_map[kid]['terlambat'] += 1
+
+                if co:
+                    durasi_kerja_jam = max((co - ci).total_seconds() / 3600, 0)
+                    # cap ke jam normal -> kelebihan jam dihitung sbg lembur terpisah
+                    jam_dibayar = min(durasi_kerja_jam, jam_normal)
+                    kar_map[kid]['gaji_kotor'] += rate_per_jam * jam_dibayar
+
+                    # catat selisih jam kalau pulang sebelum jam normal habis
+                    if durasi_kerja_jam < jam_normal:
+                        kar_map[kid]['pulang_cepat_jam'] += (jam_normal - durasi_kerja_jam)
+                else:
+                    # belum checkout -> tidak digaji hari itu, kena potongan lupa_absen
+                    kar_map[kid]['lupa_absen'] += 1
             else:
                 kar_map[kid]['lupa_absen'] += 1
 
@@ -1501,14 +1581,20 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
         for i, (kid, d) in enumerate(sorted(kar_map.items(), key=lambda x: x[1]['nama'])):
             gaji_harian  = gaji_map.get(kid, 0)
             lembur_jam   = round(ot_per_kar.get(kid, 0), 2)
-            # Format lembur: "4j 30m" bukan decimal
             _lj_total_menit = int(lembur_jam * 60)
             _lj_jam, _lj_menit = divmod(_lj_total_menit, 60)
             lembur_fmt = f"{_lj_jam}j {_lj_menit}m" if _lj_total_menit > 0 else "0j 0m"
-            rate_lembur  = lembur_map.get(d['divisi_id'], list(lembur_map.values())[0] if lembur_map else 0)
+
+            # format pulang cepat
+            pulang_cepat_jam = round(d['pulang_cepat_jam'], 2)
+            _pc_total_menit = int(pulang_cepat_jam * 60)
+            _pc_jam, _pc_menit = divmod(_pc_total_menit, 60)
+            pulang_cepat_fmt = f"{_pc_jam}j {_pc_menit}m" if _pc_total_menit > 0 else "-"
+
+            rate_lembur = lembur_map.get(d['divisi_id'], list(lembur_map.values())[0] if lembur_map else 0)
 
             izin_sakit_count = izin_map.get(kid, 0)
-            gaji_kotor        = gaji_harian * d['masuk']
+            gaji_kotor        = round(d['gaji_kotor'], 2)   # sudah prorata per hari
             p_lupa_absen      = pot_lupa_absen * d['lupa_absen']
             p_terlambat       = pot_terlambat * d['terlambat']
             bonus_lembur      = rate_lembur * lembur_jam
@@ -1516,30 +1602,31 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
             total_terima      = gaji_kotor - p_lupa_absen - p_terlambat + bonus_lembur + bonus_bulanan
 
             result.append({
-                'no':               i + 1,
-                'karyawan_id':      kid,
-                'nama':             d['nama'],
-                'nip':              d['nip'] or '-',
-                'divisi':           d['divisi'],
-                'gaji_harian':      gaji_harian,
-                'masuk':            d['masuk'],
-                'izin_sakit':       izin_sakit_count,
-                'lupa_absen':       d['lupa_absen'],
-                'terlambat':        d['terlambat'],
-                'lembur_jam':       lembur_jam,
-                'lembur_fmt':       lembur_fmt,
-                'gaji_kotor':       gaji_kotor,
-                'potongan_lupa':    p_lupa_absen,
+                'no':                 i + 1,
+                'karyawan_id':        kid,
+                'nama':               d['nama'],
+                'nip':                d['nip'] or '-',
+                'divisi':             d['divisi'],
+                'gaji_harian':        gaji_harian,
+                'masuk':              d['masuk'],
+                'izin_sakit':         izin_sakit_count,
+                'lupa_absen':         d['lupa_absen'],
+                'terlambat':          d['terlambat'],
+                'lembur_jam':         lembur_jam,
+                'lembur_fmt':         lembur_fmt,
+                'pulang_cepat_jam':   pulang_cepat_jam,
+                'pulang_cepat_fmt':   pulang_cepat_fmt,
+                'gaji_kotor':         gaji_kotor,
+                'potongan_lupa':      p_lupa_absen,
                 'potongan_terlambat': p_terlambat,
-                'bonus_lembur':     bonus_lembur,
-                'bonus_bulanan':    bonus_bulanan,
-                'total_terima':     total_terima,
+                'bonus_lembur':       bonus_lembur,
+                'bonus_bulanan':      bonus_bulanan,
+                'total_terima':       total_terima,
             })
         return result
     except Exception as e:
         print(f'[ERROR] get_laporan_gaji: {e}')
         return []
-
 
 # ── IZIN SAKIT ───────────────────────────────────────────────────────────────
 
@@ -1648,7 +1735,15 @@ def get_absensi_by_id(absensi_id: int) -> dict:
 
 
 def edit_absensi(absensi_id: int, tanggal: str, check_in: str,
-                 check_out: str, location: str, admin_id) -> dict:
+                 check_out: str, location: str, admin_id, shift_id=None) -> dict:
+    """
+    Update data absensi. shift_id opsional: kalau diisi (bukan None), shift
+    yang tercatat pada baris absensi ini ikut diperbarui. Ini penting karena
+    kolom Status ('Tepat Waktu' / 'Terlambat X mnt') di Laporan Absensi
+    dihitung langsung dari shift_id + jam shift tsb (lihat hitung_status()
+    di get_absensi_range) -- jadi kalau shift-nya salah/kosong, status di
+    laporan juga akan salah sampai shift_id diperbaiki lewat sini.
+    """
     try:
         conn = get_db_connection()
         cur  = conn.cursor()
@@ -1656,15 +1751,15 @@ def edit_absensi(absensi_id: int, tanggal: str, check_in: str,
         check_out_dt = datetime.strptime(f"{tanggal} {check_out}", "%Y-%m-%d %H:%M") if check_out else None
         cur.execute('''
             UPDATE absensi
-            SET tanggal=%s, check_in=%s, check_out=%s, location=%s,
+            SET tanggal=%s, check_in=%s, check_out=%s, location=%s, shift_id=%s,
                 waktu=COALESCE(%s, check_in)
             WHERE id=%s
-        ''', (tanggal, check_in_dt, check_out_dt, location or None,
+        ''', (tanggal, check_in_dt, check_out_dt, location or None, shift_id,
               check_out_dt or check_in_dt, absensi_id))
         conn.commit(); cur.close(); conn.close()
         _append_audit_log('admin_edit_absensi', {
             'absensi_id': absensi_id, 'tanggal': tanggal,
-            'check_in': check_in, 'check_out': check_out,
+            'check_in': check_in, 'check_out': check_out, 'shift_id': shift_id,
             'edited_by': admin_id, 'success': True
         })
         return {'success': True, 'msg': 'Data absensi berhasil diupdate'}
@@ -1809,4 +1904,216 @@ def get_shift_karyawan_tanggal(tanggal: str = None):
         return rows
     except Exception as e:
         print(f"[ERROR] get_shift_karyawan_tanggal: {e}")
+        return []
+
+
+# ── GRUP SHIFT ────────────────────────────────────────────────────────────────
+
+def get_grup_shift_list() -> list:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur.execute('''
+            SELECT g.id, g.nama_grup, g.tanggal_mulai, g.keterangan,
+                   COUNT(a.id) AS jumlah_anggota
+            FROM grup_shift g
+            LEFT JOIN grup_shift_anggota a ON a.grup_id = g.id
+            GROUP BY g.id ORDER BY g.nama_grup
+        ''')
+        rows = [dict(r) for r in cur.fetchall()]
+        cur.close(); conn.close()
+        for r in rows:
+            if r['tanggal_mulai']:
+                r['tanggal_mulai'] = r['tanggal_mulai'].isoformat()
+        return rows
+    except Exception as e:
+        print(f'[ERROR] get_grup_shift_list: {e}')
+        return []
+
+
+def get_grup_shift_detail(grup_id: int) -> dict:
+    """Return grup + pola (4 minggu) + anggota."""
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+
+        cur.execute('SELECT * FROM grup_shift WHERE id=%s', (grup_id,))
+        grup = dict(cur.fetchone() or {})
+        if not grup:
+            cur.close(); conn.close()
+            return {}
+        if grup.get('tanggal_mulai'):
+            grup['tanggal_mulai'] = grup['tanggal_mulai'].isoformat()
+
+        cur.execute('''
+            SELECT p.minggu_ke, p.shift_id, s.nama_shift, s.jam_masuk, s.jam_pulang
+            FROM grup_shift_pola p
+            JOIN shift_master s ON s.id = p.shift_id
+            WHERE p.grup_id = %s ORDER BY p.minggu_ke
+        ''', (grup_id,))
+        pola = [dict(r) for r in cur.fetchall()]
+        for p in pola:
+            if p.get('jam_masuk'):  p['jam_masuk']  = str(p['jam_masuk'])[:5]
+            if p.get('jam_pulang'): p['jam_pulang'] = str(p['jam_pulang'])[:5]
+
+        cur.execute('''
+            SELECT a.id AS anggota_id, k.id AS karyawan_id, k.nama, k.nip
+            FROM grup_shift_anggota a
+            JOIN karyawan k ON k.id = a.karyawan_id
+            WHERE a.grup_id = %s ORDER BY k.nama
+        ''', (grup_id,))
+        anggota = [dict(r) for r in cur.fetchall()]
+
+        cur.close(); conn.close()
+        grup['pola']    = pola
+        grup['anggota'] = anggota
+        return grup
+    except Exception as e:
+        print(f'[ERROR] get_grup_shift_detail: {e}')
+        return {}
+
+
+def tambah_grup_shift(nama_grup: str, tanggal_mulai: str, keterangan: str = '') -> dict:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute('''
+            INSERT INTO grup_shift (nama_grup, tanggal_mulai, keterangan)
+            VALUES (%s, %s, %s) RETURNING id
+        ''', (nama_grup.strip(), tanggal_mulai, keterangan or None))
+        conn.commit(); cur.close(); conn.close()
+        return {'success': True, 'msg': f'Grup {nama_grup} berhasil dibuat'}
+    except Exception as e:
+        return {'success': False, 'msg': str(e)}
+
+
+def hapus_grup_shift(grup_id: int) -> dict:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute('DELETE FROM grup_shift WHERE id=%s', (grup_id,))
+        conn.commit(); cur.close(); conn.close()
+        return {'success': True, 'msg': 'Grup berhasil dihapus'}
+    except Exception as e:
+        return {'success': False, 'msg': str(e)}
+
+
+def set_pola_grup_shift(grup_id: int, pola: dict) -> dict:
+    """pola = {1: shift_id, 2: shift_id, 3: shift_id, 4: shift_id}"""
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        for minggu_ke, shift_id in pola.items():
+            cur.execute('''
+                INSERT INTO grup_shift_pola (grup_id, minggu_ke, shift_id)
+                VALUES (%s, %s, %s)
+                ON CONFLICT (grup_id, minggu_ke)
+                DO UPDATE SET shift_id = EXCLUDED.shift_id
+            ''', (grup_id, int(minggu_ke), int(shift_id)))
+        conn.commit(); cur.close(); conn.close()
+        return {'success': True, 'msg': 'Pola rotasi berhasil disimpan'}
+    except Exception as e:
+        return {'success': False, 'msg': str(e)}
+
+
+def set_anggota_grup_shift(grup_id: int, karyawan_ids: list) -> dict:
+    """Replace semua anggota grup dengan list baru."""
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        # Hapus dari grup lain dulu (1 karyawan hanya boleh 1 grup)
+        if karyawan_ids:
+            cur.execute(
+                'DELETE FROM grup_shift_anggota WHERE karyawan_id = ANY(%s)',
+                (karyawan_ids,)
+            )
+        # Hapus anggota lama grup ini
+        cur.execute('DELETE FROM grup_shift_anggota WHERE grup_id=%s', (grup_id,))
+        # Insert baru
+        for kid in karyawan_ids:
+            cur.execute(
+                'INSERT INTO grup_shift_anggota (grup_id, karyawan_id) VALUES (%s, %s)',
+                (grup_id, int(kid))
+            )
+        conn.commit(); cur.close(); conn.close()
+        return {'success': True, 'msg': f'{len(karyawan_ids)} anggota berhasil disimpan'}
+    except Exception as e:
+        return {'success': False, 'msg': str(e)}
+
+
+def hapus_anggota_grup_shift(anggota_id: int) -> dict:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute('DELETE FROM grup_shift_anggota WHERE id=%s', (anggota_id,))
+        conn.commit(); cur.close(); conn.close()
+        return {'success': True, 'msg': 'Anggota berhasil dihapus dari grup'}
+    except Exception as e:
+        return {'success': False, 'msg': str(e)}
+
+
+def get_jadwal_grup_4minggu(karyawan_id: int) -> list:
+    """
+    Hitung jadwal shift 4 minggu ke depan untuk karyawan berdasarkan grup & pola rotasi.
+    Return list of {minggu, tgl_mulai, tgl_akhir, shift_id, nama_shift, jam_masuk, jam_pulang}
+    """
+    from datetime import date, timedelta
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+
+        # Cari grup karyawan
+        cur.execute('''
+            SELECT g.id AS grup_id, g.nama_grup, g.tanggal_mulai,
+                   p.minggu_ke, p.shift_id,
+                   s.nama_shift, s.jam_masuk, s.jam_pulang
+            FROM grup_shift_anggota a
+            JOIN grup_shift g ON g.id = a.grup_id
+            JOIN grup_shift_pola p ON p.grup_id = g.id
+            JOIN shift_master s ON s.id = p.shift_id
+            WHERE a.karyawan_id = %s
+            ORDER BY p.minggu_ke
+        ''', (karyawan_id,))
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+
+        if not rows:
+            return []
+
+        grup_info   = rows[0]
+        tanggal_mulai = grup_info['tanggal_mulai']
+        nama_grup   = grup_info['nama_grup']
+
+        # Buat dict pola: {minggu_ke: {...}}
+        pola = {r['minggu_ke']: dict(r) for r in rows}
+
+        # Hitung minggu ke berapa sekarang relatif dari tanggal_mulai
+        today = date.today()
+        # Mulai dari Senin minggu ini
+        senin_ini = today - timedelta(days=today.weekday())
+
+        selisih_hari = (senin_ini - tanggal_mulai).days
+        minggu_offset = selisih_hari // 7  # bisa negatif kalau belum mulai
+
+        hasil = []
+        for i in range(4):
+            senin = senin_ini + timedelta(weeks=i)
+            minggu_absolut = minggu_offset + i
+            # Rotasi 4 minggu (1-indexed)
+            minggu_ke = (minggu_absolut % 4) + 1
+            shift = pola.get(minggu_ke, {})
+            hasil.append({
+                'minggu'     : i + 1,
+                'nama_grup'  : nama_grup,
+                'minggu_ke'  : minggu_ke,
+                'tgl_mulai'  : senin.isoformat(),
+                'tgl_akhir'  : (senin + timedelta(days=6)).isoformat(),
+                'shift_id'   : shift.get('shift_id'),
+                'nama_shift' : shift.get('nama_shift', '-'),
+                'jam_masuk'  : str(shift.get('jam_masuk', '') or '')[:5],
+                'jam_pulang' : str(shift.get('jam_pulang', '') or '')[:5],
+            })
+        return hasil
+    except Exception as e:
+        print(f'[ERROR] get_jadwal_grup_4minggu: {e}')
         return []

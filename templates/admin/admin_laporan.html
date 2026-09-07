@@ -7,16 +7,53 @@
   .badge-tepat   { background:rgba(34,197,94,.12)!important; color:var(--green)!important; border:1px solid rgba(34,197,94,.25)!important; }
   .badge-lambat  { background:rgba(239,68,68,.12)!important; color:var(--red)!important;   border:1px solid rgba(239,68,68,.25)!important; }
   .badge-noshift { background:rgba(107,114,128,.12)!important;color:var(--muted)!important;border:1px solid rgba(107,114,128,.2)!important; }
+  .badge-anomali { background:rgba(245,158,11,.14)!important; color:var(--amber, #d97706)!important; border:1px solid rgba(245,158,11,.3)!important; }
+  .badge-pulangawal { background:rgba(245,158,11,.12)!important; color:var(--amber, #d97706)!important; border:1px solid rgba(245,158,11,.25)!important; }
+
+  /* ── Filter chips ── */
+  .chip-row { display:flex; flex-wrap:wrap; gap:7px; }
+  .chip {
+    display:inline-flex; align-items:center; gap:5px;
+    padding:5px 13px; border-radius:99px; font-size:.76rem; font-weight:600;
+    border:1px solid var(--border); color:var(--muted); cursor:pointer;
+    background:var(--surface); transition:all .15s;
+  }
+  .chip:hover { border-color:var(--accent); color:var(--accent); }
+  .chip.active { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .chip .dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
+
+  /* ── Quick date presets ── */
+  .preset-btn {
+    padding:6px 12px; border-radius:8px; font-size:.75rem; font-weight:600;
+    border:1px solid var(--border); background:var(--surface); color:var(--muted);
+    cursor:pointer; transition:all .15s; white-space:nowrap;
+  }
+  .preset-btn:hover { border-color:var(--accent); color:var(--accent); }
+
+  /* ── Table: merged karyawan / shift block ── */
+  .cell-name { font-weight:600; }
+  .cell-sub { font-size:.7rem; color:var(--muted); }
+  .time-stack { display:flex; flex-direction:column; line-height:1.35; }
+  .time-in  { color:var(--green); font-weight:600; font-variant-numeric:tabular-nums; }
+  .time-out { color:var(--amber); font-weight:600; font-variant-numeric:tabular-nums; }
 </style>
 
 <div class="page-header">
   <div>
     <h1><i class="bi bi-bar-chart-line" style="color:var(--accent);"></i> Laporan Absensi</h1>
-    <div class="page-sub">Filter dan export data absensi beserta shift &amp; status kehadiran</div>
+    <div class="page-sub">Pantau kehadiran, keterlambatan, dan pulang awal dalam satu halaman</div>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <a href="{{ url_for('admin_export', dari=tgl_awal, sampai=tgl_akhir) }}" class="btn-accent btn-sm-icon">
+      <i class="bi bi-download"></i> Export Excel
+    </a>
+    <a href="{{ url_for('admin_download_logs') }}" class="btn-ghost btn-sm-icon">
+      <i class="bi bi-file-earmark-text"></i> Backup Log
+    </a>
   </div>
 </div>
 
-<!-- Filter -->
+<!-- ── Filter ── -->
 <div class="card p-3 mb-4">
   <form method="GET" id="filter-form">
     <div class="row g-3 align-items-end">
@@ -45,87 +82,129 @@
           <button class="btn-accent flex-fill justify-content-center" type="submit">
             <i class="bi bi-funnel"></i> Filter
           </button>
-          <a href="{{ url_for('admin_export', dari=tgl_awal, sampai=tgl_akhir) }}" class="btn-ghost flex-fill justify-content-center">
-            <i class="bi bi-download"></i> Export Excel
-          </a>
-          <a href="{{ url_for('admin_download_logs') }}" class="btn-ghost flex-fill justify-content-center">
-            <i class="bi bi-file-earmark-text"></i> Backup Log
+          <a href="{{ url_for('admin_laporan') }}" class="btn-ghost flex-fill justify-content-center">
+            <i class="bi bi-x-circle"></i> Reset
           </a>
         </div>
       </div>
     </div>
   </form>
+
+  <!-- Quick date presets -->
+  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:14px;padding-top:14px;border-top:1px solid var(--border);">
+    <span style="font-size:.72rem;color:var(--muted);font-weight:600;">Cepat:</span>
+    <button type="button" class="preset-btn" onclick="setQuickRange(0,0)">Hari Ini</button>
+    <button type="button" class="preset-btn" onclick="setQuickRange(6,0)">7 Hari</button>
+    <button type="button" class="preset-btn" onclick="setQuickRange(29,0)">30 Hari</button>
+    <button type="button" class="preset-btn" onclick="setQuickRange(0,1)">Bulan Ini</button>
+  </div>
 </div>
 
-<!-- Metrics -->
-{% if data %}
-{% set n_tepat  = data | selectattr('status','equalto','Tepat Waktu') | list | length %}
-{% set n_lambat = data | selectattr('status','ne','-') | selectattr('status','ne','Tepat Waktu') | list | length %}
+<!-- ── Status filter chips ── -->
+<div class="chip-row mb-3">
+  <a href="{{ url_for('admin_laporan', dari=tgl_awal, sampai=tgl_akhir, nama=nama_filter) }}"
+     class="chip {% if not status_filter %}active{% endif %}">Semua</a>
+  <a href="{{ url_for('admin_laporan', dari=tgl_awal, sampai=tgl_akhir, nama=nama_filter, status='tepat') }}"
+     class="chip {% if status_filter=='tepat' %}active{% endif %}"><span class="dot" style="background:var(--green);"></span> Tepat Waktu</a>
+  <a href="{{ url_for('admin_laporan', dari=tgl_awal, sampai=tgl_akhir, nama=nama_filter, status='terlambat') }}"
+     class="chip {% if status_filter=='terlambat' %}active{% endif %}"><span class="dot" style="background:var(--red);"></span> Terlambat</a>
+  <a href="{{ url_for('admin_laporan', dari=tgl_awal, sampai=tgl_akhir, nama=nama_filter, status='pulang_awal') }}"
+     class="chip {% if status_filter=='pulang_awal' %}active{% endif %}"><span class="dot" style="background:var(--amber);"></span> Pulang Awal</a>
+  <a href="{{ url_for('admin_laporan', dari=tgl_awal, sampai=tgl_akhir, nama=nama_filter, status='lupa') }}"
+     class="chip {% if status_filter=='lupa' %}active{% endif %}"><span class="dot" style="background:#dc2626;"></span> Lupa Absen</a>
+  <a href="{{ url_for('admin_laporan', dari=tgl_awal, sampai=tgl_akhir, nama=nama_filter, status='anomali') }}"
+     class="chip {% if status_filter=='anomali' %}active{% endif %}"><span class="dot" style="background:#b45309;"></span> Anomali</a>
+</div>
+
+<!-- ── Metrics ── -->
 <div class="row g-3 mb-4">
-  <div class="col-6 col-lg-3">
+  <div class="col-6 col-lg">
     <div class="card metric-card">
       <div class="metric-icon bg-accent-soft"><i class="bi bi-calendar-check"></i></div>
-      <div class="metric-num">{{ data|length }}</div>
+      <div class="metric-num c-accent">{{ data|length }}</div>
       <div class="metric-lbl">Total Hadir</div>
     </div>
   </div>
-  <div class="col-6 col-lg-3">
+  <div class="col-6 col-lg">
     <div class="card metric-card">
       <div class="metric-icon bg-green-soft"><i class="bi bi-check-circle"></i></div>
       <div class="metric-num c-green">{{ n_tepat }}</div>
       <div class="metric-lbl">Tepat Waktu</div>
     </div>
   </div>
-  <div class="col-6 col-lg-3">
+  <div class="col-6 col-lg">
     <div class="card metric-card">
       <div class="metric-icon bg-red-soft"><i class="bi bi-alarm"></i></div>
       <div class="metric-num c-red">{{ n_lambat }}</div>
       <div class="metric-lbl">Terlambat</div>
     </div>
   </div>
-  <div class="col-6 col-lg-3">
+  <div class="col-6 col-lg">
+    <div class="card metric-card">
+      <div class="metric-icon bg-amber-soft"><i class="bi bi-door-open"></i></div>
+      <div class="metric-num c-amber">{{ n_pulang }}</div>
+      <div class="metric-lbl">Pulang Awal</div>
+    </div>
+  </div>
+  <div class="col-6 col-lg">
     <div class="card metric-card">
       <div class="metric-icon bg-red-soft"><i class="bi bi-exclamation-circle"></i></div>
-      <div class="metric-num c-red">{{ data | selectattr('lupa_absen') | list | length }}</div>
-      <div class="metric-lbl">Lupa Absen Pulang</div>
+      <div class="metric-num c-red">{{ n_lupa }}</div>
+      <div class="metric-lbl">Lupa Absen</div>
     </div>
   </div>
 </div>
+
+{% if n_anomali %}
+<div class="alert" style="background:rgba(245,158,11,.1);border:1px solid rgba(245,158,11,.3);color:#b45309;border-radius:10px;padding:10px 16px;margin-bottom:16px;font-size:.85rem;">
+  <i class="bi bi-exclamation-triangle"></i>
+  Ada <strong>{{ n_anomali }}</strong> data absen dengan status <strong>Anomali Jadwal</strong>
+  (check-in jauh di luar jendela waktu shift yang tercatat) — perlu dicek manual.
+</div>
 {% endif %}
 
+<!-- ── Table ── -->
 <div class="card p-3">
+  <div class="card-header-custom">
+    <span class="card-title-text"><i class="bi bi-table"></i> Detail Absensi <span class="td-muted" style="font-weight:400;font-size:.75rem;">({{ data|length }} baris)</span></span>
+    {% if status_filter %}
+    <a href="{{ url_for('admin_laporan', dari=tgl_awal, sampai=tgl_akhir, nama=nama_filter) }}" class="btn-ghost btn-sm-icon">
+      <i class="bi bi-x-circle"></i> Hapus Filter
+    </a>
+    {% endif %}
+  </div>
   <div class="table-wrap">
     <table class="data-table">
       <thead>
         <tr>
-          <th>No</th><th>Tanggal</th><th>NIP</th><th>Nama</th><th>Divisi</th>
-          <th>Shift</th><th>Jam Shift</th><th>Check In</th><th>Check Out</th>
-          <th>Durasi</th><th>Status</th><th>Lupa Absen</th><th>Lokasi</th><th>Aksi</th>
+          <th>No</th><th>Tanggal</th><th>Karyawan</th><th>Divisi</th>
+          <th>Shift</th><th>Jam Absen</th><th>Durasi</th>
+          <th>Pulang Awal</th><th>Status</th><th>Lokasi</th><th>Aksi</th>
         </tr>
       </thead>
       <tbody>
         {% for a in data %}
         <tr>
           <td class="td-muted">{{ loop.index }}</td>
-          <td>{{ a.tanggal }}</td>
-          <td class="td-muted">{{ a.nip }}</td>
-          <td><strong>{{ a.nama }}</strong></td>
-          <td class="td-muted">{{ a.divisi }}</td>
+          <td style="white-space:nowrap;">{{ a.tanggal }}</td>
           <td>
+            <div class="cell-name">{{ a.nama }}</div>
+            <div class="cell-sub">{{ a.nip }}</div>
+          </td>
+          <td class="td-muted">{{ a.divisi }}</td>
+          <td style="white-space:nowrap;">
             {% if a.nama_shift != '-' %}
               <span class="status-badge badge-admin">{{ a.nama_shift }}</span>
-            {% else %}<span class="td-muted">–</span>{% endif %}
-          </td>
-          <td class="td-muted" style="white-space:nowrap;font-size:.8rem;">
-            {% if a.jam_shift_masuk != '-' %}{{ a.jam_shift_masuk }} – {{ a.jam_shift_pulang }}{% else %}–{% endif %}
-          </td>
-          <td style="white-space:nowrap;">
-            {% if a.check_in != '-' %}<span style="color:var(--green);font-weight:600;">{{ a.check_in }}</span>
+              <div class="cell-sub" style="margin-top:2px;">{{ a.jam_shift_masuk }} – {{ a.jam_shift_pulang }}</div>
             {% else %}<span class="td-muted">–</span>{% endif %}
           </td>
           <td style="white-space:nowrap;">
-            {% if a.check_out != '-' %}<span style="color:var(--amber);font-weight:600;">{{ a.check_out }}</span>
-            {% else %}<span class="td-muted">–</span>{% endif %}
+            <div class="time-stack">
+              {% if a.check_in != '-' %}<span class="time-in"><i class="bi bi-arrow-down-circle" style="font-size:10px;"></i> {{ a.check_in }}</span>
+              {% else %}<span class="td-muted">–</span>{% endif %}
+              {% if a.check_out != '-' %}<span class="time-out"><i class="bi bi-arrow-up-circle" style="font-size:10px;"></i> {{ a.check_out }}</span>
+              {% else %}<span class="td-muted">–</span>{% endif %}
+            </div>
           </td>
           <td style="white-space:nowrap;font-family:monospace;font-size:.83rem;">
             {% if a.check_in_ts %}
@@ -136,23 +215,30 @@
               {% endif %}
             {% else %}<span class="td-muted">–</span>{% endif %}
           </td>
-          <td>
-            {% if a.status == 'Tepat Waktu' %}
-              <span class="status-badge badge-tepat"><i class="bi bi-check" style="font-size:11px;"></i> Tepat Waktu</span>
-            {% elif a.status == '-' %}
-              <span class="status-badge badge-noshift">Tanpa Shift</span>
-            {% else %}
-              <span class="status-badge badge-lambat"><i class="bi bi-alarm" style="font-size:11px;"></i> {{ a.status }}</span>
-            {% endif %}
-          </td>
-          <td>
-            {% if a.lupa_absen %}
-              <span class="status-badge" style="background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25);">Lupa Absen</span>
+          <td style="white-space:nowrap;">
+            {% if a.pulang_awal %}
+              <span class="status-badge badge-pulangawal" title="Checkout {{ a.check_out }} vs jam pulang shift {{ a.jam_shift_pulang }}"><i class="bi bi-door-open" style="font-size:11px;"></i> {{ a.pulang_awal_fmt }}</span>
             {% else %}
               <span class="td-muted">–</span>
             {% endif %}
           </td>
-          <td class="td-muted" style="font-size:.76rem;max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+          <td style="white-space:nowrap;">
+            <div style="display:flex;flex-direction:column;gap:3px;align-items:flex-start;">
+              {% if a.status == 'Tepat Waktu' %}
+                <span class="status-badge badge-tepat"><i class="bi bi-check" style="font-size:11px;"></i> Tepat Waktu</span>
+              {% elif a.status == '-' %}
+                <span class="status-badge badge-noshift">Tanpa Shift</span>
+              {% elif a.status == 'Anomali Jadwal' %}
+                <span class="status-badge badge-anomali"><i class="bi bi-exclamation-triangle" style="font-size:11px;"></i> Anomali Jadwal</span>
+              {% else %}
+                <span class="status-badge badge-lambat"><i class="bi bi-alarm" style="font-size:11px;"></i> {{ a.status }}</span>
+              {% endif %}
+              {% if a.lupa_absen %}
+                <span class="status-badge" style="background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25);">Lupa Absen</span>
+              {% endif %}
+            </div>
+          </td>
+          <td class="td-muted" style="font-size:.76rem;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
               title="{{ a.location }}">
             {{ a.location if a.location != '-' else '–' }}
           </td>
@@ -163,6 +249,7 @@
               data-ci="{{ a.check_in if a.check_in != '-' else '' }}"
               data-co="{{ a.check_out if a.check_out != '-' else '' }}"
               data-loc="{{ a.location if a.location != '-' else '' }}"
+              data-shift-id="{{ a.shift_id or '' }}"
               title="Edit"><i class="bi bi-pencil"></i>
             </button>
             <button class="btn-ghost btn-sm-icon btn-hapus-absensi" style="padding:4px 8px;font-size:.75rem;color:var(--red);border-color:rgba(239,68,68,.3);"
@@ -175,7 +262,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="13" style="text-align:center;color:var(--muted);padding:36px;">
+          <td colspan="11" style="text-align:center;color:var(--muted);padding:36px;">
             Tidak ada data di rentang tanggal ini
           </td>
         </tr>
@@ -207,6 +294,18 @@
           </div>
         </div>
         <div>
+          <label class="form-label">Shift</label>
+          <select class="form-input" name="shift_id" id="ea-shift-id">
+            <option value="">Tanpa Shift</option>
+            {% for s in shifts %}
+            <option value="{{ s.id }}">{{ s.nama_shift }} ({{ s.jam_masuk }}–{{ s.jam_pulang }})</option>
+            {% endfor %}
+          </select>
+          <div style="color:var(--muted);font-size:.75rem;margin-top:4px;">
+            Status "Tepat Waktu"/"Terlambat" dan "Pulang Awal" dihitung dari shift ini.
+          </div>
+        </div>
+        <div>
           <label class="form-label">Lokasi</label>
           <input class="form-input" type="text" name="location" id="ea-location" placeholder="Opsional">
         </div>
@@ -234,6 +333,8 @@
   </div>
 </div>
 
+{% endblock %}
+{% block scripts %}
 <script>
 (function(){
   function fmtSec(s){
@@ -249,6 +350,26 @@
   }
   tick(); setInterval(tick,1000);
 
+  /* Quick date presets */
+  window.setQuickRange = function(daysBack, monthMode){
+    var today = new Date();
+    var from = new Date(today);
+    if (monthMode === 1) {
+      from = new Date(today.getFullYear(), today.getMonth(), 1);
+    } else {
+      from.setDate(today.getDate() - daysBack);
+    }
+    function iso(d){
+      var p = function(n){ return String(n).padStart(2,'0'); };
+      return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate());
+    }
+    var f = document.querySelector('input[name="dari"]');
+    var t = document.querySelector('input[name="sampai"]');
+    f.value = iso(from); t.value = iso(today);
+    document.getElementById('filter-form').submit();
+  };
+
+  /* Edit / Hapus Absensi */
   document.addEventListener('click', function(e) {
     var btnEdit = e.target.closest('.btn-edit-absensi');
     if (btnEdit) {
@@ -259,6 +380,7 @@
       document.getElementById('ea-check-in').value  = d.ci;
       document.getElementById('ea-check-out').value = d.co || '';
       document.getElementById('ea-location').value  = d.loc || '';
+      document.getElementById('ea-shift-id').value  = d.shiftId || '';
       document.getElementById('modal-edit-absensi').classList.add('show');
     }
     var btnHapus = e.target.closest('.btn-hapus-absensi');

@@ -18,7 +18,7 @@
       <div class="card-header-custom">
         <span class="card-title-text"><i class="bi bi-plus-circle"></i> Set Shift Hari Ini</span>
       </div>
-      <form method="POST" action="{{ url_for('admin_simpan_shift_harian') }}" id="formShift">
+      <form method="POST" action="{{ url_for('admin_simpan_shift_harian') }}">
         <input type="hidden" name="tanggal" value="{{ tanggal }}">
         <div class="mb-3">
           <label class="form-label">Karyawan *</label>
@@ -32,30 +32,28 @@
             </div>
             <div id="msDropdown"
                  style="display:none;position:absolute;z-index:9999;width:100%;top:calc(100% + 4px);
-                        border:1px solid #dee2e6;border-radius:8px;background:#ffffff;
+                        border:1px solid #dee2e6;border-radius:8px;background:#fff;
                         box-shadow:0 4px 16px rgba(0,0,0,.18);overflow:hidden;">
-              <div style="padding:.5rem;border-bottom:1px solid #dee2e6;">
+              <div style="padding:.5rem;border-bottom:1px solid var(--border);">
                 <input id="msSearch" type="text" placeholder="Cari karyawan..."
                        oninput="filterMs(this.value)"
                        style="width:100%;border:1px solid #dee2e6;border-radius:6px;
                               padding:.35rem .6rem;font-size:.85rem;background:#f8f9fa;
                               color:#212529;outline:none;">
               </div>
-              <label id="msAllLabel"
-                     style="display:flex;align-items:center;gap:.5rem;padding:.45rem .75rem;
+              <label style="display:flex;align-items:center;gap:.5rem;padding:.45rem .75rem;
                             border-bottom:1px solid #dee2e6;cursor:pointer;font-size:.85rem;
-                            color:#6c757d;background:#ffffff;">
+                            color:#6c757d;background:#fff;">
                 <input type="checkbox" id="msAll" onchange="toggleAll(this)"> Pilih Semua
               </label>
-              <div id="msList" style="max-height:200px;overflow-y:auto;background:#ffffff;">
+              <div id="msList" style="max-height:200px;overflow-y:auto;">
                 {% for k in karyawan %}
-                <label class="ms-item"
-                       style="display:flex;align-items:center;gap:.5rem;padding:.4rem .75rem;
-                              cursor:pointer;font-size:.875rem;color:#212529;background:#ffffff;">
+                <label class="ms-item" style="display:flex;align-items:center;gap:.5rem;
+                              padding:.4rem .75rem;cursor:pointer;font-size:.875rem;color:#212529;background:#fff;">
                   <input type="checkbox" class="ms-cb" value="{{ k.id }}"
                          data-label="{{ k.nama }}{% if k.nip != '-' %} ({{ k.nip }}){% endif %}"
                          onchange="updateMs()">
-                  {{ k.nama }}{% if k.nip != '-' %} <span style="color:#6c757d;font-size:.8rem;">({{ k.nip }})</span>{% endif %}
+                  {{ k.nama }}{% if k.nip != '-' %} <span style="color:var(--text-muted);font-size:.8rem;">({{ k.nip }})</span>{% endif %}
                 </label>
                 {% endfor %}
               </div>
@@ -140,10 +138,10 @@
 
 <script>
 function toggleMs() {
-  const dd   = document.getElementById('msDropdown');
-  const ch   = document.getElementById('msChevron');
+  const dd = document.getElementById('msDropdown');
+  const ch = document.getElementById('msChevron');
   const open = dd.style.display === 'block';
-  dd.style.display  = open ? 'none' : 'block';
+  dd.style.display = open ? 'none' : 'block';
   ch.style.transform = open ? '' : 'rotate(180deg)';
   if (!open) document.getElementById('msSearch').focus();
 }
@@ -153,18 +151,13 @@ document.addEventListener('click', function(e) {
     document.getElementById('msDropdown').style.display = 'none';
 });
 
-document.querySelectorAll('.ms-item').forEach(function(el) {
-  el.addEventListener('mouseover', function() { el.style.background = '#f0f4ff'; });
-  el.addEventListener('mouseout',  function() { el.style.background = '#ffffff'; });
-});
-
 function updateMs() {
   const checked = [...document.querySelectorAll('.ms-cb:checked')];
   const total   = document.querySelectorAll('.ms-cb').length;
   const label   = document.getElementById('msLabel');
   const allCb   = document.getElementById('msAll');
 
-  label.style.color = checked.length ? '#212529' : '#6c757d';
+  label.style.color = checked.length ? 'var(--text)' : 'var(--text-muted)';
   label.textContent = checked.length === 0
     ? '\u2014 Pilih Karyawan \u2014'
     : checked.length === 1
@@ -175,13 +168,11 @@ function updateMs() {
   allCb.indeterminate = checked.length > 0 && checked.length < total;
 
   document.getElementById('msHidden').innerHTML =
-    checked.map(function(cb) {
-      return '<input type="hidden" name="karyawan_id" value="' + cb.value + '">';
-    }).join('');
+    checked.map(cb => `<input type="hidden" name="karyawan_id" value="${cb.value}">`).join('');
 }
 
 function toggleAll(cb) {
-  document.querySelectorAll('.ms-cb').forEach(function(el) {
+  document.querySelectorAll('.ms-cb').forEach(el => {
     if (el.closest('.ms-item').style.display !== 'none') el.checked = cb.checked;
   });
   updateMs();
@@ -189,12 +180,12 @@ function toggleAll(cb) {
 
 function filterMs(q) {
   q = q.toLowerCase();
-  document.querySelectorAll('.ms-item').forEach(function(el) {
+  document.querySelectorAll('.ms-item').forEach(el => {
     el.style.display = el.textContent.toLowerCase().includes(q) ? '' : 'none';
   });
 }
 
-document.getElementById('formShift').addEventListener('submit', function(e) {
+document.querySelector('form[action*="simpan"]').addEventListener('submit', function(e) {
   if (!document.querySelector('.ms-cb:checked')) {
     e.preventDefault();
     alert('Pilih minimal 1 karyawan.');

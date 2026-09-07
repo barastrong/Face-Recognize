@@ -33,7 +33,10 @@ from face_engine import (
     get_divisi_list, tambah_divisi, edit_divisi, hapus_divisi,
     get_bonus_list, upsert_bonus, hapus_bonus,
     get_absensi_by_id, edit_absensi, hapus_absensi,
- get_shift_karyawan_tanggal, assign_shift, hapus_shift_karyawan,
+    get_shift_karyawan_tanggal, assign_shift, hapus_shift_karyawan,
+    get_grup_shift_list, get_grup_shift_detail, tambah_grup_shift, hapus_grup_shift,
+    set_pola_grup_shift, set_anggota_grup_shift, hapus_anggota_grup_shift,
+    get_jadwal_grup_4minggu,
 )
 
 load_dotenv()
@@ -257,7 +260,6 @@ def absensi():
         shift_harian=shift_harian)
 
 @app.route("/api/absen", methods=["POST"])
-@login_required
 def api_absen():
     data = request.get_json(force=True)
     if not data or "image" not in data:
@@ -302,7 +304,6 @@ def api_absen():
     })
 
 @app.route("/api/absensi-hari-ini")
-@login_required
 def api_absensi_hari_ini():
     return jsonify(get_absensi_hari_ini())
 
@@ -491,14 +492,39 @@ def admin_hapus_karyawan(karyawan_id):
 def admin_laporan():
     tgl_awal  = request.args.get("dari",   (date.today() - timedelta(days=7)).isoformat())
     tgl_akhir = request.args.get("sampai", date.today().isoformat())
-    nama_filter = request.args.get("nama", "").strip().lower()
+    nama_filter  = request.args.get("nama", "").strip().lower()
+    status_filter = request.args.get("status", "").strip()
     data = get_absensi_range(tgl_awal, tgl_akhir)
     if nama_filter:
         data = [d for d in data if nama_filter in d["nama"].lower()]
+
+    # Filter status (chip) — tiap chip independen, bukan kategorisasi tunggal
+    if status_filter == "tepat":
+        data = [d for d in data if d["status"] == "Tepat Waktu"]
+    elif status_filter == "terlambat":
+        data = [d for d in data if d["status"] not in ("-", "Tepat Waktu", "Anomali Jadwal")]
+    elif status_filter == "anomali":
+        data = [d for d in data if d["status"] == "Anomali Jadwal"]
+    elif status_filter == "pulang_awal":
+        data = [d for d in data if d.get("pulang_awal")]
+    elif status_filter == "lupa":
+        data = [d for d in data if d.get("lupa_absen")]
+
+    # Ringkasan status (dihitung server-side supaya konsisten dgn filter)
+    n_tepat   = sum(1 for d in data if d["status"] == "Tepat Waktu")
+    n_lambat  = sum(1 for d in data if d["status"] not in ("-", "Tepat Waktu", "Anomali Jadwal"))
+    n_anomali = sum(1 for d in data if d["status"] == "Anomali Jadwal")
+    n_pulang  = sum(1 for d in data if d.get("pulang_awal"))
+    n_lupa    = sum(1 for d in data if d.get("lupa_absen"))
+
     return render_template("admin/admin_laporan.html",
         data=data, tgl_awal=tgl_awal, tgl_akhir=tgl_akhir,
         nama_filter=request.args.get("nama", ""),
-        karyawan=get_karyawan_list())
+        status_filter=status_filter,
+        karyawan=get_karyawan_list(),
+        shifts=get_shift_list(),
+        n_tepat=n_tepat, n_lambat=n_lambat, n_anomali=n_anomali,
+        n_pulang=n_pulang, n_lupa=n_lupa)
 
 @app.route('/admin/laporan-gaji/pdf/<int:karyawan_id>')
 @admin_required
@@ -586,6 +612,7 @@ def admin_export():
             "Time":             r.get("durasi_fmt", "-"),
             "Total Kerja":      _hitung_durasi(r["check_in"], r["check_out"]),
             "Status":           r["status"],
+            "Pulang Awal":      r.get("pulang_awal_fmt", "-"),
             "Lokasi":           r["location"],
         }
         for i, r in enumerate(rows)
@@ -1212,11 +1239,12 @@ def admin_edit_absensi(absensi_id):
     check_in  = request.form.get('check_in', '').strip()
     check_out = request.form.get('check_out', '').strip() or None
     location  = request.form.get('location', '').strip()
+    shift_id  = request.form.get('shift_id', type=int)
     back      = request.form.get('back', url_for('admin_dashboard'))
     if not tanggal or not check_in:
         flash('Tanggal dan jam masuk wajib diisi.', 'danger')
         return redirect(back)
-    r = edit_absensi(absensi_id, tanggal, check_in, check_out, location, session.get('user_id'))
+    r = edit_absensi(absensi_id, tanggal, check_in, check_out, location, session.get('user_id'), shift_id)
     flash(r['msg'], 'success' if r['success'] else 'danger')
     return redirect(back)
 
@@ -1228,6 +1256,133 @@ def admin_hapus_absensi(absensi_id):
     r = hapus_absensi(absensi_id, session.get('user_id'))
     flash(r['msg'], 'success' if r['success'] else 'danger')
     return redirect(back)
+
+
+# ── User Dashboard ───────────────────────────────────────────────────────
+@app.route('/dashboard')
+def user_dashboard():
+    from datetime import date, timedelta, datetime
+
+    def fmt_tgl(iso):
+        d = datetime.strptime(iso, '%Y-%m-%d')
+        return d.strftime('%d %b')
+
+    grups = get_grup_shift_list()
+    semua_jadwal = []
+    today = date.today()
+    senin_ini = today - timedelta(days=today.weekday())
+
+    for g in grups:
+        detail = get_grup_shift_detail(g['id'])
+        try:
+            tgl_mulai = datetime.strptime(g['tanggal_mulai'], '%Y-%m-%d').date()
+        except Exception:
+            continue
+        selisih = (senin_ini - tgl_mulai).days
+        minggu_offset = selisih // 7
+        pola = {p['minggu_ke']: p for p in detail.get('pola', [])}
+        minggu_list = []
+        for i in range(4):
+            senin = senin_ini + timedelta(weeks=i)
+            mk = (minggu_offset + i) % 4 + 1
+            shift = pola.get(mk, {})
+            minggu_list.append({
+                'minggu'    : i + 1,
+                'minggu_ke' : mk,
+                'tgl_mulai' : fmt_tgl(senin.isoformat()),
+                'tgl_akhir' : fmt_tgl((senin + timedelta(days=6)).isoformat()),
+                'nama_shift': shift.get('nama_shift', '-'),
+                'jam_masuk' : str(shift.get('jam_masuk', '') or '')[:5],
+                'jam_pulang': str(shift.get('jam_pulang', '') or '')[:5],
+            })
+        semua_jadwal.append({
+            'grup_id'    : g['id'],
+            'nama_grup'  : g['nama_grup'],
+            'anggota'    : detail.get('anggota', []),
+            'minggu_list': minggu_list,
+        })
+
+    periode = today.strftime('%B %Y')
+    return render_template('dashboard.html',
+        semua_jadwal=semua_jadwal,
+        periode=periode,
+        all_shifts=get_shift_list()
+    )
+
+
+# ── Admin Grup Shift ──────────────────────────────────────────────────────
+@app.route('/admin/grup-shift')
+@admin_required
+def admin_grup_shift():
+    grups = get_grup_shift_list()
+    for g in grups:
+        detail = get_grup_shift_detail(g['id'])
+        g['pola']    = detail.get('pola', [])
+        g['anggota'] = detail.get('anggota', [])
+    return render_template('admin/admin_grup_shift.html',
+        grups=grups, shifts=get_shift_list(), karyawan=get_karyawan_list())
+
+
+@app.route('/admin/grup-shift/tambah', methods=['POST'])
+@admin_required
+def admin_tambah_grup_shift():
+    r = tambah_grup_shift(
+        request.form.get('nama_grup', '').strip(),
+        request.form.get('tanggal_mulai', ''),
+        request.form.get('keterangan', '').strip()
+    )
+    flash(r['msg'], 'success' if r['success'] else 'danger')
+    return redirect(url_for('admin_grup_shift'))
+
+
+@app.route('/admin/grup-shift/hapus/<int:grup_id>', methods=['POST'])
+@admin_required
+def admin_hapus_grup_shift(grup_id):
+    r = hapus_grup_shift(grup_id)
+    flash(r['msg'], 'success' if r['success'] else 'danger')
+    return redirect(url_for('admin_grup_shift'))
+
+
+@app.route('/admin/grup-shift/<int:grup_id>/pola', methods=['POST'])
+@admin_required
+def admin_set_pola_grup_shift(grup_id):
+    pola = {}
+    for minggu in range(1, 5):
+        sid = request.form.get(f'shift_{minggu}', type=int)
+        if sid:
+            pola[minggu] = sid
+    if len(pola) < 4:
+        flash('Semua 4 minggu harus diisi.', 'danger')
+        return redirect(url_for('admin_grup_shift'))
+    r = set_pola_grup_shift(grup_id, pola)
+    flash(r['msg'], 'success' if r['success'] else 'danger')
+    return redirect(url_for('admin_grup_shift'))
+
+
+@app.route('/admin/grup-shift/<int:grup_id>/anggota', methods=['POST'])
+@admin_required
+def admin_set_anggota_grup_shift(grup_id):
+    kids = request.form.getlist('karyawan_id')
+    if not kids:
+        flash('Pilih minimal 1 karyawan.', 'danger')
+        return redirect(url_for('admin_grup_shift'))
+    kids = [int(k) for k in kids if k]
+    detail = get_grup_shift_detail(grup_id)
+    existing = [a['karyawan_id'] for a in detail.get('anggota', [])]
+    for kid in kids:
+        if kid not in existing:
+            existing.append(kid)
+    r = set_anggota_grup_shift(grup_id, existing)
+    flash(r['msg'], 'success' if r['success'] else 'danger')
+    return redirect(url_for('admin_grup_shift'))
+
+
+@app.route('/admin/grup-shift/anggota/hapus/<int:anggota_id>', methods=['POST'])
+@admin_required
+def admin_hapus_anggota_grup_shift(anggota_id):
+    r = hapus_anggota_grup_shift(anggota_id)
+    flash(r['msg'], 'success' if r['success'] else 'danger')
+    return redirect(url_for('admin_grup_shift'))
 
 
 if __name__ == "__main__":

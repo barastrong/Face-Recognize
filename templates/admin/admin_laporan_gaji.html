@@ -95,7 +95,7 @@
           <th rowspan="2" style="vertical-align:middle;">Nama Karyawan</th>
           <th rowspan="2" style="vertical-align:middle;">Divisi/Jabatan</th>
           <th rowspan="2" style="vertical-align:middle;">Gaji Pokok/Hari</th>
-          <th class="th-group" colspan="3">Kehadiran</th>
+          <th class="th-group" colspan="4">Kehadiran</th>
           <th rowspan="2" style="vertical-align:middle;">Lembur (Jam)</th>
           <th rowspan="2" style="vertical-align:middle;">Gaji Kotor</th>
           <th class="th-group" colspan="2">Potongan</th>
@@ -107,6 +107,7 @@
           <th class="th-group">Masuk</th>
           <th class="th-group">Lupa Absen</th>
           <th class="th-group">Telat/Pulang Cepat</th>
+          <th class="th-group">Pulang Cepat (Jam)</th>
           <th class="th-group">Lupa Absen</th>
           <th class="th-group">Terlambat</th>
         </tr>
@@ -135,6 +136,11 @@
               <span class="status-badge badge-lambat" style="background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25);">{{ d.terlambat }}</span>
             {% else %}<span class="td-muted">0</span>{% endif %}
           </td>
+          <td class="td-num td-muted">
+            {% if d.pulang_cepat_jam and d.pulang_cepat_jam > 0 %}
+              <span class="status-badge" style="background:rgba(245,158,11,.12);color:var(--amber, #f59e0b);border:1px solid rgba(245,158,11,.25);">{{ d.pulang_cepat_fmt }}</span>
+            {% else %}<span class="td-muted">–</span>{% endif %}
+          </td>
           <td class="td-num td-muted">{{ d.lembur_fmt }}</td>
           <td class="td-rp"><strong>Rp {{ "{:,.0f}".format(d.gaji_kotor) }}</strong></td>
           <td class="td-rp td-muted">{% if d.potongan_lupa %}<span style="color:var(--red);">-Rp {{ "{:,.0f}".format(d.potongan_lupa) }}</span>{% else %}–{% endif %}</td>
@@ -145,7 +151,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="13" style="text-align:center;color:var(--muted);padding:36px;">
+          <td colspan="14" style="text-align:center;color:var(--muted);padding:36px;">
             Tidak ada data di rentang tanggal ini
           </td>
         </tr>

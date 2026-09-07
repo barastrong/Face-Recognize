@@ -1,0 +1,148 @@
+{% extends "base.html" %}
+{% block title %}Jadwal Shift Karyawan · Face ID{% endblock %}
+{% block content %}
+
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-calendar3" style="color:var(--accent);"></i> Jadwal Shift Karyawan</h1>
+    <div class="page-sub">Rotasi shift mingguan semua grup karyawan.</div>
+  </div>
+</div>
+
+{% if semua_jadwal %}
+<div class="card p-4 mb-4">
+
+  <!-- Header Pengumuman -->
+  <div class="d-flex align-items-center gap-3 mb-3">
+    <div style="width:64px;height:64px;border-radius:14px;background:linear-gradient(135deg,#4f46e5,#7c3aed);
+                display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+      <i class="bi bi-megaphone-fill" style="font-size:1.6rem;color:#fff;"></i>
+    </div>
+    <div>
+      <div style="font-size:1.3rem;font-weight:800;letter-spacing:.01em;">PENGUMUMAN ROTASI SHIFT KARYAWAN</div>
+      <div class="td-muted" style="font-size:.85rem;">Periode Bulan {{ periode }}</div>
+    </div>
+  </div>
+
+  <!-- Info Banner -->
+  <div class="info-banner mb-4">
+    <i class="bi bi-info-circle"></i>
+    <span>Rotasi shift dilakukan setiap hari Senin. Mohon seluruh karyawan memperhatikan jadwal masing-masing.</span>
+  </div>
+
+  <!-- Tabel Rotasi -->
+  <div class="table-wrap">
+    <table style="width:100%;border-collapse:collapse;font-size:.875rem;">
+      <thead>
+        <tr style="background:#f8f9fa;">
+          <th style="padding:12px 16px;border:1px solid #dee2e6;font-weight:700;text-align:center;min-width:110px;">GRUP</th>
+          <th style="padding:12px 16px;border:1px solid #dee2e6;font-weight:700;text-align:center;min-width:160px;">ANGGOTA</th>
+          {% if semua_jadwal %}
+            {% for m in semua_jadwal[0].minggu_list %}
+            <th style="padding:12px 16px;border:1px solid #dee2e6;font-weight:700;text-align:center;min-width:130px;">
+              <div>MINGGU {{ m.minggu }}</div>
+              <div style="font-weight:400;font-size:.78rem;color:#6c757d;">({{ m.tgl_mulai }} - {{ m.tgl_akhir }})</div>
+            </th>
+            {% endfor %}
+          {% endif %}
+        </tr>
+      </thead>
+      <tbody>
+        {% set grup_colors = ['rgba(79,70,229,.07)', 'rgba(22,163,74,.07)', 'rgba(234,88,12,.07)', 'rgba(220,38,38,.07)', 'rgba(217,119,6,.07)'] %}
+        {% set label_colors = ['#4f46e5', '#16a34a', '#ea580c', '#dc2626', '#d97706'] %}
+        {% for g in semua_jadwal %}
+        {% set ci = loop.index0 % 5 %}
+        <tr style="background:{{ grup_colors[ci] }};">
+          <!-- Kolom Grup -->
+          <td style="padding:16px;border:1px solid #dee2e6;text-align:center;vertical-align:middle;">
+            <div style="width:48px;height:48px;border-radius:50%;background:{{ label_colors[ci] }};
+                        display:flex;align-items:center;justify-content:center;margin:0 auto 8px;">
+              <i class="bi bi-people-fill" style="color:#fff;font-size:1.1rem;"></i>
+            </div>
+            <div style="font-weight:800;font-size:1rem;color:{{ label_colors[ci] }};">Grup {{ g.nama_grup }}</div>
+          </td>
+          <!-- Kolom Anggota -->
+          <td style="padding:16px;border:1px solid #dee2e6;vertical-align:middle;">
+            <ul style="margin:0;padding-left:1.1rem;line-height:2;">
+              {% for a in g.anggota %}
+              <li style="font-size:.85rem;">{{ a.nama }}</li>
+              {% else %}
+              <li style="color:#6c757d;font-size:.85rem;">Belum ada anggota</li>
+              {% endfor %}
+            </ul>
+          </td>
+          <!-- Kolom Minggu 1-4 -->
+          {% for m in g.minggu_list %}
+          {% set shift_lower = m.nama_shift | lower %}
+          {% if 'pagi' in shift_lower %}
+            {% set sc = '#d97706' %}
+          {% elif 'siang' in shift_lower %}
+            {% set sc = '#4f46e5' %}
+          {% elif 'malam' in shift_lower %}
+            {% set sc = '#1d4ed8' %}
+          {% else %}
+            {% set sc = '#6c757d' %}
+          {% endif %}
+          <td style="padding:16px;border:1px solid #dee2e6;text-align:center;vertical-align:middle;
+                     {% if m.minggu == 1 %}background:rgba(255,255,255,.6);{% endif %}">
+            <div style="font-size:1rem;font-weight:800;color:{{ sc }};letter-spacing:.05em;">
+              {{ m.nama_shift | upper if m.nama_shift != '-' else '-' }}
+            </div>
+            {% if m.jam_masuk and m.jam_pulang %}
+            <div style="font-size:.8rem;color:#374151;margin-top:4px;">{{ m.jam_masuk }} - {{ m.jam_pulang }}</div>
+            {% endif %}
+            {% if m.minggu == 1 %}
+            <div style="margin-top:6px;">
+              <span style="background:#16a34a;color:#fff;font-size:.65rem;font-weight:700;
+                           padding:2px 8px;border-radius:99px;">MINGGU INI</span>
+            </div>
+            {% endif %}
+          </td>
+          {% endfor %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Footer Info -->
+  <div class="row g-3 mt-4">
+    <div class="col-12 col-md-5">
+      <div style="border:1px solid #dee2e6;border-radius:10px;padding:16px;">
+        <div style="font-weight:700;font-size:.9rem;color:var(--accent);margin-bottom:10px;">
+          <i class="bi bi-clock"></i> JAM OPERASIONAL SHIFT
+        </div>
+        {% for s in all_shifts %}
+        <div style="display:flex;gap:8px;font-size:.85rem;margin-bottom:4px;">
+          <span style="font-weight:700;min-width:60px;">{{ s.nama_shift | upper }}</span>
+          <span style="color:#6c757d;">: {{ s.jam_masuk }} - {{ s.jam_pulang }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+    <div class="col-12 col-md-7">
+      <div style="border:1px solid #dee2e6;border-radius:10px;padding:16px;">
+        <div style="font-weight:700;font-size:.9rem;color:var(--accent);margin-bottom:10px;">
+          <i class="bi bi-card-checklist"></i> KETENTUAN
+        </div>
+        <ul style="margin:0;padding-left:1.2rem;font-size:.85rem;line-height:2;color:#374151;">
+          <li>Rotasi shift dilakukan setiap hari Senin.</li>
+          <li>Datang 15 menit sebelum jam kerja dimulai.</li>
+          <li>Jika berhalangan hadir, segera informasikan kepada atasan.</li>
+          <li>Dilarang bertukar shift tanpa persetujuan.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+{% else %}
+<div class="card p-5 text-center">
+  <i class="bi bi-calendar-x" style="font-size:2.5rem;color:var(--muted);"></i>
+  <div style="font-size:1rem;font-weight:600;margin-top:12px;">Belum Ada Grup Shift</div>
+  <div class="td-muted mt-1">Belum ada grup shift yang dibuat.<br>Hubungi admin untuk pengaturan jadwal.</div>
+</div>
+{% endif %}
+
+{% endblock %}

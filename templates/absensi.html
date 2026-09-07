@@ -147,7 +147,7 @@
   #btn-reset.show { display: flex; }
   #btn-reset:hover { background: rgba(255,255,255,.04); }
 
-  /* Status box */
+  /* Status box (dipakai untuk state idle/loading saja — hasil akhir pakai popup) */
   #status-box {
     margin-top: 15px; padding: 14px 15px; border-radius: 11px;
     border: 1.5px solid var(--border); background: rgba(255,255,255,.02);
@@ -167,6 +167,56 @@
     border-radius: 50%; animation: spin .7s linear infinite; flex-shrink: 0;
   }
   @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ── Popup hasil absensi (success / warning / error) ── */
+  .absen-popup-backdrop {
+    position: fixed; inset: 0; z-index: 9999;
+    background: rgba(6,8,18,.55); backdrop-filter: blur(2px);
+    display: none; align-items: center; justify-content: center; padding: 18px;
+  }
+  .absen-popup-backdrop.show { display: flex; animation: popupFade .18s ease; }
+  @keyframes popupFade { from { opacity: 0; } to { opacity: 1; } }
+  .absen-popup {
+    width: 100%; max-width: 340px; background: var(--surface, #12162a);
+    border: 1.5px solid var(--border); border-radius: 18px;
+    padding: 28px 24px 22px; text-align: center;
+    box-shadow: 0 24px 60px rgba(0,0,0,.4);
+    animation: popupIn .22s cubic-bezier(.34,1.56,.64,1);
+  }
+  @keyframes popupIn { from { transform: scale(.88); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  .absen-popup-icon {
+    width: 66px; height: 66px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    margin: 0 auto 16px; font-size: 32px;
+  }
+  .absen-popup.success .absen-popup-icon { background: rgba(34,197,94,.13); color: var(--green); }
+  .absen-popup.warning .absen-popup-icon { background: rgba(245,158,11,.13); color: var(--amber); }
+  .absen-popup.error   .absen-popup-icon { background: rgba(239,68,68,.13);  color: var(--red); }
+  .absen-popup-title { font-size: 1.08rem; font-weight: 700; margin-bottom: 5px; }
+  .absen-popup-msg   { font-size: .85rem; color: var(--muted); line-height: 1.5; }
+  .absen-popup-extra { font-size: .78rem; color: var(--muted); margin-top: 10px; }
+  .absen-popup-loc {
+    font-size: .74rem; color: var(--muted); margin-top: 10px;
+    display: flex; align-items: flex-start; gap: 5px; justify-content: center; text-align: left;
+  }
+  .absen-popup-bar {
+    height: 3px; border-radius: 3px; background: rgba(255,255,255,.08);
+    margin-top: 18px; overflow: hidden;
+  }
+  .absen-popup-bar-fill {
+    height: 100%; width: 100%; transform-origin: left;
+    background: var(--accent);
+  }
+  .absen-popup.success .absen-popup-bar-fill { background: var(--green); }
+  .absen-popup.warning .absen-popup-bar-fill { background: var(--amber); }
+  .absen-popup.error   .absen-popup-bar-fill { background: var(--red); }
+  .absen-popup-close {
+    margin-top: 16px; width: 100%; padding: 10px; border-radius: 9px;
+    border: 1px solid var(--border); background: transparent;
+    color: var(--text); font-size: .85rem; font-weight: 600; cursor: pointer;
+    transition: background .15s;
+  }
+  .absen-popup-close:hover { background: rgba(255,255,255,.05); }
 
   .shift-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
   .shift-opt {
@@ -337,39 +387,38 @@
     </div>
   </div>
 
-  <!-- Right: absensi list -->
-  <div class="card p-3">
-    <div class="card-header-custom">
-      <span class="card-title-text"><i class="bi bi-list-check"></i> Absensi Hari Ini</span>
-    </div>
-    <div class="stats-row">
-      <div class="stat-pill">
-        <div class="stat-num c-green" id="n-masuk">{{ absensi|selectattr('tipe','eq','masuk')|list|length }}</div>
-        <div class="stat-lbl">Masuk</div>
-      </div>
-      <div class="stat-pill">
-        <div class="stat-num c-amber" id="n-pulang">{{ absensi|selectattr('tipe','eq','pulang')|list|length }}</div>
-        <div class="stat-lbl">Pulang</div>
-      </div>
-    </div>
-    <div class="absen-list" id="absen-list">
-      {% if absensi %}
-        {% for a in absensi|reverse %}
-        <div class="absen-item">
-          <span class="status-badge {% if a.tipe == 'masuk' %}badge-masuk{% else %}badge-pulang{% endif %}">{{ a.tipe|upper }}</span>
-          <span class="absen-nama">{{ a.nama }}</span>
-          <span class="absen-waktu">{{ a.waktu[11:16] }}</span>
-        </div>
-        {% endfor %}
-      {% else %}
-        <div style="text-align:center;color:var(--muted);padding:32px 0;font-size:.84rem;">
-          Belum ada absensi hari ini
-        </div>
-      {% endif %}
+  <!-- Popup hasil absensi: success / warning / error -->
+  <div class="absen-popup-backdrop" id="absen-popup-backdrop" onclick="if(event.target===this) closePopup()">
+    <div class="absen-popup" id="absen-popup">
+      <div class="absen-popup-icon" id="popup-icon"><i class="bi bi-check-circle"></i></div>
+      <div class="absen-popup-title" id="popup-title"></div>
+      <div class="absen-popup-msg" id="popup-msg"></div>
+      <div class="absen-popup-extra" id="popup-extra"></div>
+      <div class="absen-popup-loc" id="popup-loc"></div>
+      <div class="absen-popup-bar"><div class="absen-popup-bar-fill" id="popup-bar-fill"></div></div>
+      <button class="absen-popup-close" onclick="closePopup()">Tutup</button>
     </div>
   </div>
-</div>
 
+<div class="card p-3">
+  <div class="card-header-custom">
+    <span class="card-title-text"><i class="bi bi-list-check"></i> Absensi Hari Ini</span>
+  </div>
+
+  <!-- ── Shift Hari Ini ── -->
+  <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:18px;max-height:180px;overflow-y:auto;">
+    {% for s in shift_harian %}
+    <div style="display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:9px;background:rgba(255,255,255,.03);border:1px solid var(--border);">
+      <span class="status-badge badge-masuk" style="flex-shrink:0;">{{ s.nama_shift }}</span>
+      <span class="absen-nama" style="flex:1;">{{ s.nama }}</span>
+      <span class="absen-waktu">{{ s.jam_masuk }}–{{ s.jam_pulang }}</span>
+    </div>
+    {% else %}
+    <div style="text-align:center;color:var(--muted);padding:14px 0;font-size:.8rem;">
+      Belum ada shift diset untuk hari ini
+    </div>
+    {% endfor %}
+  </div>
 {% endblock %}
 {% block scripts %}
 <script>
@@ -639,17 +688,67 @@
     setStatus("idle","bi-person-circle","Siap melakukan absensi", isFall?"Pilih foto lalu tekan Scan":"Hadap kamera lalu tekan Scan");
   }
 
+  /* ── setStatus: state "loading" & "idle" tetap tampil di status-box kecil.
+     State "success" / "warning" / "error" (termasuk kasus wajah tidak dikenali /
+     invalid) sekarang ditampilkan sebagai POPUP di tengah layar, bukan lagi
+     numpang di status-box. ── */
   function setStatus(type, iconCls, nama, msg, conf, location) {
-    const box = document.getElementById("status-box");
-    box.className = (type === "idle" ? "" : type);
-    const color = {success:"var(--green)",error:"var(--red)",warning:"var(--amber)"}[type]||"var(--muted)";
     if (type === "loading") {
-      box.innerHTML = `<div class="spinner"></div><div><div class="status-nama">${nama}</div><div class="status-msg">${msg}</div></div>`;
-    } else {
-      const locHtml = location ? `<div class="status-loc"><i class="bi bi-geo-alt" style="font-size:11px;"></i><span>${escHtml(location)}</span></div>` : "";
-      box.innerHTML = `<span class="status-icon"><i class="bi ${iconCls}" style="font-size:28px;color:${color};"></i></span>
-        <div><div class="status-nama">${escHtml(nama)}</div><div class="status-msg">${escHtml(msg)}</div>${conf?`<div class="status-msg">${escHtml(conf)}</div>`:""}${locHtml}</div>`;
+      const box = document.getElementById("status-box");
+      box.className = "";
+      box.innerHTML = `<div class="spinner"></div><div><div class="status-nama">${escHtml(nama)}</div><div class="status-msg">${escHtml(msg)}</div></div>`;
+      return;
     }
+    if (type === "idle") {
+      const box = document.getElementById("status-box");
+      box.className = "";
+      box.innerHTML = `<span class="status-icon"><i class="bi ${iconCls}" style="font-size:28px;color:var(--muted);"></i></span>
+        <div><div class="status-nama">${escHtml(nama)}</div><div class="status-msg">${escHtml(msg)}</div></div>`;
+      return;
+    }
+    // success / warning / error -> popup, status-box kembali ke kondisi netral
+    const box = document.getElementById("status-box");
+    box.className = "";
+    box.innerHTML = `<span class="status-icon"><i class="bi bi-person-circle" style="font-size:28px;color:var(--muted);"></i></span>
+      <div><div class="status-nama">Siap melakukan absensi</div><div class="status-msg">Hadap kamera lalu tekan Scan</div></div>`;
+    showPopup(type, iconCls, nama, msg, conf, location);
+  }
+
+  /* ── Popup engine ── */
+  let _popupTimer = null;
+  const POPUP_DURATION = { success: 3000, warning: 5000, error: 6000 };
+
+  function showPopup(type, iconCls, title, msg, extra, location) {
+    clearTimeout(_popupTimer);
+    const backdrop = document.getElementById("absen-popup-backdrop");
+    const card     = document.getElementById("absen-popup");
+    card.className = "absen-popup " + type;
+
+    document.getElementById("popup-icon").innerHTML = `<i class="bi ${iconCls || (type==='success'?'bi-check-circle':type==='warning'?'bi-exclamation-triangle':'bi-x-circle')}"></i>`;
+    document.getElementById("popup-title").textContent = title || "";
+    document.getElementById("popup-msg").textContent = msg || "";
+    document.getElementById("popup-extra").innerHTML = extra ? escHtml(extra) : "";
+    document.getElementById("popup-loc").innerHTML = location
+      ? `<i class="bi bi-geo-alt" style="font-size:11px;margin-top:2px;"></i><span>${escHtml(location)}</span>`
+      : "";
+
+    backdrop.classList.add("show");
+
+    const fill = document.getElementById("popup-bar-fill");
+    const duration = POPUP_DURATION[type] || 4000;
+    fill.style.transition = "none";
+    fill.style.transform = "scaleX(1)";
+    // force reflow supaya transisi berikutnya jalan dari 1 -> 0
+    void fill.offsetWidth;
+    fill.style.transition = `transform ${duration}ms linear`;
+    fill.style.transform = "scaleX(0)";
+
+    _popupTimer = setTimeout(closePopup, duration);
+  }
+
+  function closePopup() {
+    clearTimeout(_popupTimer);
+    document.getElementById("absen-popup-backdrop").classList.remove("show");
   }
 
   function escHtml(s) {

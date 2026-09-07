@@ -1,47 +1,66 @@
 """
-slip_gaji.py
-Generate PDF slip gaji per-karyawan dari template asli `slip_gaji_template.docx`
-(hasil isi ulang HUSNI.docx yang sudah ditambahkan placeholder Jinja, tanpa baris Status).
+slip_gaji.py (versi FIX: LibreOffice headless, bukan Word COM)
 
-Alur: docxtpl isi placeholder -> simpan .docx sementara -> convert ke PDF
-pakai Microsoft Word lewat docx2pdf -> baca hasilnya sebagai BytesIO.
+Kenapa diganti dari docx2pdf ke LibreOffice:
+- docx2pdf butuh MS Word jalan lewat COM automation, yang cuma stabil
+  kalau ada sesi Windows desktop yang AKTIF (nggak di-lock, nggak RDP
+  disconnect). Kalau sesi ter-disconnect, Word tetap "jalan" tapi
+  render font/spacing-nya jadi rusak (huruf jadi renggang-renggang).
+- LibreOffice --headless didesain buat dipanggil dari command line /
+  server tanpa butuh sesi desktop aktif sama sekali, jadi jauh lebih
+  stabil untuk dipanggil dari Flask yang jalan terus-menerus.
 
 WAJIB ada di komputer/server:
-    - Microsoft Word ter-install (dipakai docx2pdf lewat COM automation)
-    - pip install docxtpl docx2pdf pywin32
-
-Catatan: docx2pdf HANYA jalan di Windows (atau macOS dengan Word ter-install).
-Kalau nanti deploy ke server Linux, pendekatan ini tidak akan jalan lagi
-(harus balik ke reportlab atau install LibreOffice di server Linux tsb).
+    - LibreOffice ter-install (https://www.libreoffice.org/)
+    - Font Carlito & Caladea ter-install (pengganti open-source yang
+      metric-compatible untuk Calibri & Cambria, biar layout & spacing
+      di PDF persis sama kayak yang didesain pakai Word)
+    - pip install docxtpl   (docx2pdf sudah TIDAK dipakai lagi)
 """
 import io
 import os
+import shutil
+import subprocess
 import tempfile
 import threading
 from datetime import datetime
 
 from docxtpl import DocxTemplate
-from docx2pdf import convert
-
-try:
-    import pythoncom
-    _HAS_PYTHONCOM = True
-except ImportError:
-    _HAS_PYTHONCOM = False
 
 TEMPLATE_PATH = os.path.join(os.path.dirname(__file__), "slip_gaji_template.docx")
 
 BULAN = ["", "Januari", "Februari", "Maret", "April", "Mei", "Juni",
          "Juli", "Agustus", "September", "Oktober", "November", "Desember"]
 
-# docx2pdf pakai COM (Word) yang tidak thread-safe kalau dipanggil bersamaan
-# dari beberapa request Flask sekaligus -> pakai lock supaya convert dilakukan
-# satu per satu.
+# LibreOffice nggak suka dipanggil bersamaan dari banyak proses/thread
+# sekaligus (bisa saling rebutan profile/lock file) -> tetap pakai lock
+# supaya convert dilakukan satu per satu, sama seperti versi lama.
 _convert_lock = threading.Lock()
 
 
+def _find_soffice() -> str:
+    """Cari path executable LibreOffice (soffice.exe di Windows)."""
+    # 1) kalau sudah ada di PATH
+    found = shutil.which("soffice") or shutil.which("soffice.exe")
+    if found:
+        return found
+
+    # 2) lokasi default instalasi LibreOffice di Windows
+    kandidat = [
+        r"C:\Program Files\LibreOffice\program\soffice.exe",
+        r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+    ]
+    for path in kandidat:
+        if os.path.exists(path):
+            return path
+
+    raise RuntimeError(
+        "LibreOffice (soffice) tidak ditemukan. Pastikan sudah ter-install "
+        "dan/atau tambahkan folder 'LibreOffice\\program' ke PATH."
+    )
+
+
 def _fmt_tgl(iso_str: str, with_year: bool = True) -> str:
-    """'2026-04-01' -> '1 April 2026' (atau '1 April' kalau with_year=False)"""
     try:
         d = datetime.strptime(iso_str, "%Y-%m-%d")
         return f"{d.day} {BULAN[d.month]}" + (f" {d.year}" if with_year else "")
@@ -50,7 +69,6 @@ def _fmt_tgl(iso_str: str, with_year: bool = True) -> str:
 
 
 def _fmt_periode(tgl_awal: str, tgl_akhir: str) -> tuple:
-    """Kalau tahun awal & akhir sama, tanggal awal tidak usah pakai tahun."""
     try:
         d1 = datetime.strptime(tgl_awal, "%Y-%m-%d")
         d2 = datetime.strptime(tgl_akhir, "%Y-%m-%d")
@@ -61,8 +79,6 @@ def _fmt_periode(tgl_awal: str, tgl_akhir: str) -> tuple:
 
 
 def _rp(v) -> str:
-    """Format angka ke gaya template: '3.080.000,-' (tanpa 'Rp' di depan,
-    karena label 'Rp' sudah ada di template)."""
     try:
         v = float(v)
     except (TypeError, ValueError):
@@ -77,20 +93,11 @@ def _lembur_fmt(row: dict) -> str:
 def build_context(row: dict, tgl_awal: str, tgl_akhir: str, no: int = None,
                    jabatan: str = None,
                    penyesuaian: float = 0, potongan_pinjaman: float = 0) -> dict:
-    """
-    row: satu baris dict hasil get_laporan_gaji(), berisi antara lain:
-         nama, nip, divisi, gaji_kotor, masuk, izin_sakit, lupa_absen,
-         terlambat, lembur_jam, lembur_fmt, potongan_lupa, potongan_terlambat,
-         bonus_lembur, total_terima
-
-    penyesuaian / potongan_pinjaman: item manual yang belum ada di sistem
-    (mis. "Perbaikan Absensi" / "Potongan Pinjaman") — default 0.
-    """
-    gaji_pokok   = row.get("gaji_kotor", 0)
-    upah_lembur  = row.get("bonus_lembur", 0)
+    gaji_pokok = row.get("gaji_kotor", 0)
+    upah_lembur = row.get("bonus_lembur", 0)
     total_pendapatan = gaji_pokok + upah_lembur + penyesuaian
 
-    potongan_lupa      = row.get("potongan_lupa", 0)
+    potongan_lupa = row.get("potongan_lupa", 0)
     potongan_terlambat = row.get("potongan_terlambat", 0)
     total_potongan = potongan_lupa + potongan_terlambat + potongan_pinjaman
 
@@ -124,7 +131,7 @@ def build_context(row: dict, tgl_awal: str, tgl_akhir: str, no: int = None,
 def build_slip_gaji_pdf(row: dict, tgl_awal: str, tgl_akhir: str, no: int = None,
                         jabatan: str = None,
                         penyesuaian: float = 0, potongan_pinjaman: float = 0) -> io.BytesIO:
-    """Isi template docx lalu convert ke PDF pakai Word (docx2pdf), kembalikan BytesIO."""
+    """Isi template docx lalu convert ke PDF pakai LibreOffice headless, kembalikan BytesIO."""
     ctx = build_context(row, tgl_awal, tgl_akhir, no, jabatan,
                         penyesuaian, potongan_pinjaman)
 
@@ -133,28 +140,43 @@ def build_slip_gaji_pdf(row: dict, tgl_awal: str, tgl_akhir: str, no: int = None
 
     with tempfile.TemporaryDirectory() as tmp:
         docx_path = os.path.join(tmp, "slip.docx")
-        pdf_path  = os.path.join(tmp, "slip.pdf")
+        pdf_path = os.path.join(tmp, "slip.pdf")
         tpl.save(docx_path)
 
-        com_ready = False
+        soffice = _find_soffice()
+
         try:
             with _convert_lock:
-                # Setiap thread Flask yang manggil COM (Word) wajib
-                # CoInitialize dulu, kalau tidak akan error random
-                # "CoInitialize has not been called" di sebagian request.
-                if _HAS_PYTHONCOM:
-                    pythoncom.CoInitialize()
-                    com_ready = True
-                convert(docx_path, pdf_path)
+                # --headless: tanpa GUI sama sekali
+                # --convert-to pdf: output format
+                # --outdir: folder tujuan
+                # Pakai profile terpisah per-panggilan (-env:UserInstallation)
+                # supaya beberapa request bersamaan nggak rebutan lock profile.
+                user_profile_dir = os.path.join(tmp, "lo_profile")
+                result = subprocess.run(
+                    [
+                        soffice,
+                        "--headless",
+                        "--norestore",
+                        f"-env:UserInstallation=file:///{user_profile_dir.replace(os.sep, '/')}",
+                        "--convert-to", "pdf",
+                        "--outdir", tmp,
+                        docx_path,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+                if result.returncode != 0:
+                    raise RuntimeError(result.stderr or result.stdout)
+        except subprocess.TimeoutExpired:
+            raise RuntimeError("Convert PDF timeout (LibreOffice tidak merespon dalam 60 detik).")
         except Exception as e:
             raise RuntimeError(
-                f"Gagal convert docx ke PDF lewat Microsoft Word. "
-                f"Pastikan MS Word ter-install & tidak sedang dalam mode trial/expired. "
+                f"Gagal convert docx ke PDF lewat LibreOffice. "
+                f"Pastikan LibreOffice ter-install dan font Carlito/Caladea sudah ada. "
                 f"Detail: {e}"
             )
-        finally:
-            if com_ready:
-                pythoncom.CoUninitialize()
 
         if not os.path.exists(pdf_path):
             raise RuntimeError("Convert selesai tapi file PDF tidak ditemukan.")
