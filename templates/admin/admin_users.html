@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}User Login · Face ID{% endblock %}
 {% block title_short %}<i class="bi bi-shield-check"></i> Kelola Users{% endblock %}
 {% block content %}
@@ -205,14 +205,5 @@
 </div>
 {% endblock %}
 {% block scripts %}
-<script>
-function openEditUser(id, email, username, role, nip) {
-  document.getElementById('eu-email').value = email;
-  document.getElementById('eu-username').value = username;
-  document.getElementById('eu-role').value = role;
-  document.getElementById('eu-nip').value = nip;
-  document.getElementById('edit-user-form').action = '/admin/users/edit/' + id;
-  new bootstrap.Modal(document.getElementById('modalEditUser')).show();
-}
-</script>
+<script src="{{ url_for('static', filename='js/admin_users.js') }}"></script>
 {% endblock %}

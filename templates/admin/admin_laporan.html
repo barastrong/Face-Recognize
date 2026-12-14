@@ -1,42 +1,8 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}Laporan · Face ID{% endblock %}
 {% block title_short %}<i class="bi bi-bar-chart-line me-1"></i> Laporan{% endblock %}
 {% block content %}
-<style>
-  .form-input[type="date"]::-webkit-calendar-picker-indicator { opacity:.7; cursor:pointer; }
-  .badge-tepat   { background:rgba(34,197,94,.12)!important; color:var(--green)!important; border:1px solid rgba(34,197,94,.25)!important; }
-  .badge-lambat  { background:rgba(239,68,68,.12)!important; color:var(--red)!important;   border:1px solid rgba(239,68,68,.25)!important; }
-  .badge-noshift { background:rgba(107,114,128,.12)!important;color:var(--muted)!important;border:1px solid rgba(107,114,128,.2)!important; }
-  .badge-anomali { background:rgba(245,158,11,.14)!important; color:var(--amber, #d97706)!important; border:1px solid rgba(245,158,11,.3)!important; }
-  .badge-pulangawal { background:rgba(245,158,11,.12)!important; color:var(--amber, #d97706)!important; border:1px solid rgba(245,158,11,.25)!important; }
-
-  /* ── Filter chips ── */
-  .chip-row { display:flex; flex-wrap:wrap; gap:7px; }
-  .chip {
-    display:inline-flex; align-items:center; gap:5px;
-    padding:5px 13px; border-radius:99px; font-size:.76rem; font-weight:600;
-    border:1px solid var(--border); color:var(--muted); cursor:pointer;
-    background:var(--surface); transition:all .15s;
-  }
-  .chip:hover { border-color:var(--accent); color:var(--accent); }
-  .chip.active { background:var(--accent); border-color:var(--accent); color:#fff; }
-  .chip .dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
-
-  /* ── Quick date presets ── */
-  .preset-btn {
-    padding:6px 12px; border-radius:8px; font-size:.75rem; font-weight:600;
-    border:1px solid var(--border); background:var(--surface); color:var(--muted);
-    cursor:pointer; transition:all .15s; white-space:nowrap;
-  }
-  .preset-btn:hover { border-color:var(--accent); color:var(--accent); }
-
-  /* ── Table: merged karyawan / shift block ── */
-  .cell-name { font-weight:600; }
-  .cell-sub { font-size:.7rem; color:var(--muted); }
-  .time-stack { display:flex; flex-direction:column; line-height:1.35; }
-  .time-in  { color:var(--green); font-weight:600; font-variant-numeric:tabular-nums; }
-  .time-out { color:var(--amber); font-weight:600; font-variant-numeric:tabular-nums; }
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_laporan.css') }}">
 
 <div class="page-header">
   <div>
@@ -237,10 +203,9 @@
                 <span class="status-badge" style="background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25);">Lupa Absen</span>
               {% endif %}
             </div>
-          </td>
-          <td class="td-muted" style="font-size:.76rem;max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
-              title="{{ a.location }}">
-            {{ a.location if a.location != '-' else '–' }}
+          </td>           <td class="td-muted" style="font-size:.74rem;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+               title="{{ a.location }}">
+             {{ a.location | format_location if a.location != '-' else '–' }}
           </td>
           <td style="white-space:nowrap;">
             <button class="btn-ghost btn-sm-icon btn-edit-absensi" style="padding:4px 8px;font-size:.75rem;"
@@ -335,64 +300,5 @@
 
 {% endblock %}
 {% block scripts %}
-<script>
-(function(){
-  function fmtSec(s){
-    return String(Math.floor(s/3600)).padStart(2,'0')+':'+
-           String(Math.floor((s%3600)/60)).padStart(2,'0')+':'+
-           String(s%60).padStart(2,'0');
-  }
-  function tick(){
-    var now=Math.floor(Date.now()/1000);
-    document.querySelectorAll('.live-timer').forEach(function(el){
-      el.textContent=fmtSec(Math.max(0,now-parseInt(el.dataset.start,10)));
-    });
-  }
-  tick(); setInterval(tick,1000);
-
-  /* Quick date presets */
-  window.setQuickRange = function(daysBack, monthMode){
-    var today = new Date();
-    var from = new Date(today);
-    if (monthMode === 1) {
-      from = new Date(today.getFullYear(), today.getMonth(), 1);
-    } else {
-      from.setDate(today.getDate() - daysBack);
-    }
-    function iso(d){
-      var p = function(n){ return String(n).padStart(2,'0'); };
-      return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate());
-    }
-    var f = document.querySelector('input[name="dari"]');
-    var t = document.querySelector('input[name="sampai"]');
-    f.value = iso(from); t.value = iso(today);
-    document.getElementById('filter-form').submit();
-  };
-
-  /* Edit / Hapus Absensi */
-  document.addEventListener('click', function(e) {
-    var btnEdit = e.target.closest('.btn-edit-absensi');
-    if (btnEdit) {
-      var d = btnEdit.dataset;
-      document.getElementById('form-edit-absensi').action = '/admin/absensi/' + d.id + '/edit';
-      document.getElementById('ea-back').value      = window.location.href;
-      document.getElementById('ea-tanggal').value   = d.tgl;
-      document.getElementById('ea-check-in').value  = d.ci;
-      document.getElementById('ea-check-out').value = d.co || '';
-      document.getElementById('ea-location').value  = d.loc || '';
-      document.getElementById('ea-shift-id').value  = d.shiftId || '';
-      document.getElementById('modal-edit-absensi').classList.add('show');
-    }
-    var btnHapus = e.target.closest('.btn-hapus-absensi');
-    if (btnHapus) {
-      var d = btnHapus.dataset;
-      document.getElementById('form-hapus-absensi').action = '/admin/absensi/' + d.id + '/hapus';
-      document.getElementById('ha-back').value = window.location.href;
-      document.getElementById('hapus-absensi-msg').textContent =
-        'Hapus absensi ' + d.nama + ' tanggal ' + d.tgl + '? Tindakan ini tidak bisa dibatalkan.';
-      document.getElementById('modal-hapus-absensi').classList.add('show');
-    }
-  });
-})();
-</script>
+<script src="{{ url_for('static', filename='js/admin_laporan.js') }}"></script>
 {% endblock %}

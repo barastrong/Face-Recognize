@@ -1,12 +1,14 @@
-import os, pickle, json
+import os, pickle, json, re
 from pathlib import Path
-from datetime import datetime, date, timedelta
+from datetime import datetime, date, time, timedelta
 
 import numpy as np
 import cv2
 from dotenv import load_dotenv
-import psycopg2
-import psycopg2.extras
+import pymysql
+import pymysql.cursors
+import pymysql.converters
+from pymysql.constants import FIELD_TYPE
 
 load_dotenv()
 
@@ -23,7 +25,7 @@ FACES_DIR         = Path("registered_faces")
 SIMILARITY_THRESH = float(os.getenv("SIMILARITY_THRESH", "0.40"))
 DET_SIZE          = (640, 640)
 
-# PostgreSQL — satu-satunya sumber data (user, karyawan, absensi)
+# MySQL — satu-satunya sumber data (user, karyawan, absensi)
 DB_HOST     = os.getenv("DB_HOST")
 DB_PORT     = os.getenv("DB_PORT")
 DB_NAME     = os.getenv("DB_NAME")
@@ -31,12 +33,28 @@ DB_USER     = os.getenv("DB_USER")
 DB_PASSWORD = os.getenv("DB_PASSWORD")
 
 
-#  POSTGRESQL HELPERS
+#  MYSQL HELPERS
+
+def _conv_time(value):
+    """MySQL TIME -> datetime.time supaya pemakaian str()/datetime.combine sama seperti MySQL."""
+    if value is None:
+        return None
+    s = value.decode() if isinstance(value, bytes) else value
+    h, m, sec = s.split(":")
+    h, m, sec = int(h), int(m), int(float(sec))
+    # ponytail: TIME >=24 jam / negatif jatuh ke timedelta; aplikasi hanya menulis jam 00:00-23:59
+    return time(h, m, sec) if 0 <= h < 24 else timedelta(hours=h, minutes=m, seconds=sec)
+
+
+_CONV = pymysql.converters.conversions.copy()
+_CONV[FIELD_TYPE.TIME] = _conv_time
+
 
 def get_db_connection():
-    return psycopg2.connect(
-        host=DB_HOST, port=DB_PORT, dbname=DB_NAME,
-        user=DB_USER, password=DB_PASSWORD,
+    return pymysql.connect(
+        host=DB_HOST, port=int(DB_PORT or 3306), database=DB_NAME,
+        user=DB_USER, password=DB_PASSWORD, charset="utf8mb4",
+        conv=_CONV, autocommit=False,
     )
 
 
@@ -58,7 +76,7 @@ def _append_audit_log(event_type: str, payload: dict):
 
 def test_connection() -> dict:
     """
-    Cek koneksi ke PostgreSQL dan status model InsightFace.
+    Cek koneksi ke MySQL dan status model InsightFace.
     Dipakai oleh endpoint /health.
     """
     result = {
@@ -67,7 +85,7 @@ def test_connection() -> dict:
         "embeddings": {"jumlah_karyawan": 0},
     }
 
-    # Cek PostgreSQL
+    # Cek MySQL
     try:
         conn = get_db_connection()
         conn.close()
@@ -92,25 +110,25 @@ def test_connection() -> dict:
 
 
 def init_db():
-    """Cek koneksi ke PostgreSQL. Untuk setup tabel jalankan: python table.py"""
+    """Cek koneksi ke MySQL. Untuk setup tabel jalankan: python table.py"""
     try:
         conn = get_db_connection()
         conn.close()
-        print("[INFO] Koneksi PostgreSQL OK")
+        print("[INFO] Koneksi MySQL OK")
     except Exception as e:
-        print(f"[ERROR] Koneksi PostgreSQL gagal: {e}")
+        print(f"[ERROR] Koneksi MySQL gagal: {e}")
 
 
 def seed_admin():
-    """Buat user login admin default di PostgreSQL kalau belum ada."""
+    """Buat user login admin default di MySQL kalau belum ada."""
     from werkzeug.security import generate_password_hash
     try:
         conn = get_db_connection()
         cur  = conn.cursor()
-        cur.execute('SELECT id FROM "user" WHERE email = %s', ("admin@local",))
+        cur.execute('SELECT id FROM `user` WHERE email = %s', ("admin@local",))
         if cur.fetchone() is None:
             cur.execute(
-                'INSERT INTO "user" (username, email, password, role, nip, is_login, address) '
+                'INSERT INTO `user` (username, email, password, role, nip, is_login, address) '
                 'VALUES (%s, %s, %s, %s, %s, %s, %s)',
                 ("admin", "admin@local", generate_password_hash("admin123"), "admin", None, False, None)
             )
@@ -122,11 +140,11 @@ def seed_admin():
         print(f"[ERROR] Gagal seed admin: {e}")
 
 def get_users():
-    """List semua user dari tabel 'user' PostgreSQL."""
+    """List semua user dari tabel 'user' MySQL."""
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
-        cur.execute('SELECT id, nip, username, email, role, is_login, address FROM "user" ORDER BY id')
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
+        cur.execute('SELECT id, nip, username, email, role, is_login, address FROM `user` ORDER BY id')
         rows = [dict(r) for r in cur.fetchall()]
         cur.close(); conn.close()
         return rows
@@ -136,12 +154,12 @@ def get_users():
 
 
 def get_user_by_email(email: str):
-    """Ambil user dari tabel 'user' PostgreSQL berdasarkan email."""
+    """Ambil user dari tabel 'user' MySQL berdasarkan email."""
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute(
-            'SELECT id, nip, username, email, password, role, is_login, address FROM "user" WHERE email = %s',
+            'SELECT id, nip, username, email, password, role, is_login, address FROM `user` WHERE email = %s',
             (email,)
         )
         row = cur.fetchone()
@@ -155,9 +173,9 @@ def get_user_by_email(email: str):
 def get_user_by_id(user_id: int):
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute(
-            'SELECT id, nip, username, email, password, role, is_login, address FROM "user" WHERE id = %s',
+            'SELECT id, nip, username, email, password, role, is_login, address FROM `user` WHERE id = %s',
             (user_id,)
         )
         row = cur.fetchone()
@@ -169,17 +187,17 @@ def get_user_by_id(user_id: int):
 
 
 def tambah_user(email, username, password, role="karyawan", nip=None) -> dict:
-    """Buat user login baru langsung di PostgreSQL."""
+    """Buat user login baru langsung di MySQL."""
     from werkzeug.security import generate_password_hash
     try:
         conn = get_db_connection()
         cur  = conn.cursor()
-        cur.execute('SELECT id FROM "user" WHERE email = %s', (email,))
+        cur.execute('SELECT id FROM `user` WHERE email = %s', (email,))
         if cur.fetchone():
             cur.close(); conn.close()
             return {"success": False, "msg": f"Email '{email}' sudah terdaftar"}
         cur.execute(
-            'INSERT INTO "user" (nip, username, email, password, role) '
+            'INSERT INTO `user` (nip, username, email, password, role) '
             'VALUES (%s, %s, %s, %s, %s)',
             (nip, username or email, email, generate_password_hash(password), role)
         )
@@ -194,7 +212,7 @@ def hapus_user(user_id: int) -> bool:
     try:
         conn = get_db_connection()
         cur  = conn.cursor()
-        cur.execute('DELETE FROM "user" WHERE id = %s', (user_id,))
+        cur.execute('DELETE FROM `user` WHERE id = %s', (user_id,))
         conn.commit()
         cur.close(); conn.close()
         return True
@@ -205,7 +223,7 @@ def hapus_user(user_id: int) -> bool:
 def get_karyawan_list():
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('''
             SELECT k.id, k.nip, k.nama, k.divisi_id, d.nama AS divisi_nama,
                    k.terdaftar, k.foto_urls
@@ -222,7 +240,7 @@ def get_karyawan_list():
             "divisi_id": r["divisi_id"],
             "divisi":    r["divisi_nama"] or "-",
             "terdaftar": r["terdaftar"].strftime("%Y-%m-%d") if r["terdaftar"] else "",
-            "foto_urls": r["foto_urls"] or [],
+            "foto_urls": json.loads(r["foto_urls"]) if isinstance(r["foto_urls"], str) else (r["foto_urls"] or []),
         } for r in rows]
     except Exception as e:
         print(f"[ERROR] get_karyawan_list: {e}")
@@ -243,10 +261,10 @@ def register_karyawan_db(nip_input: str, nama: str, divisi_id, foto_urls: list =
         )
     else:
         cur.execute(
-            "INSERT INTO karyawan (nama, nip, divisi_id, foto_urls) VALUES (%s, %s, %s, %s) RETURNING id",
+            "INSERT INTO karyawan (nama, nip, divisi_id, foto_urls) VALUES (%s, %s, %s, %s)",
             (nama, nip_input or None, divisi_id or None, foto_json)
         )
-        karyawan_id = cur.fetchone()[0]
+        karyawan_id = cur.lastrowid
     conn.commit()
     cur.close(); conn.close()
     return karyawan_id
@@ -262,6 +280,71 @@ def delete_karyawan_db(karyawan_id: int) -> bool:
     except Exception as e:
         print(f"[ERROR] delete_karyawan_db: {e}")
         return False
+
+def _reverse_geocode(lat: float, lon: float, attempts: int = 3) -> str:
+    """Reverse-geocode koordinat jadi teks alamat pakai Nominatim (OSM).
+    Kalau gagal atau kosong, kembalikan label koordinat singkat."""
+    import urllib.request, urllib.error, json as _json, time as _time
+
+    url = (
+        "https://nominatim.openstreetmap.org/reverse?"
+        f"lat={lat}&lon={lon}&format=json&addressdetails=1&accept-language=id"
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "AbsensiSystem/1.0"})
+
+    last_err = None
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                data = _json.loads(resp.read().decode("utf-8"))
+            a = data.get("address", {})
+            if not a:
+                return f"({_fmt_coord(lat)}, {_fmt_coord(lon)})"
+
+            road_raw = a.get("road") or a.get("pedestrian") or a.get("footway") or a.get("path") or ""
+            jalan = road_raw
+            if jalan and not re.match(r"^(jl\.?|jalan|gg\.?|gang)\\s", jalan, re.I):
+                jalan = "Jl. " + jalan
+            if a.get("house_number") and jalan:
+                jalan += " No." + a["house_number"]
+            if not jalan and a.get("municipality"):
+                jalan = "Jl. " + a["municipality"]
+
+            kel = (a.get("suburb") or a.get("quarter") or a.get("neighbourhood") or a.get("village") or "").strip()
+            raw_kec = a.get("city_district") or a.get("district") or a.get("municipality") or ""
+            kec = raw_kec if raw_kec.lower().startswith("kec") else (f"Kec. {raw_kec}" if raw_kec else "")
+
+            kabkota = ""
+            if a.get("county"):
+                c = a["county"]
+                kabkota = c if re.match(r"^(kabupaten|kota)", c, re.I) else f"Kabupaten {c}"
+            elif a.get("city"):
+                c = a["city"]
+                kabkota = c if re.match(r"^(kabupaten|kota)", c, re.I) else f"Kota {c}"
+
+            provinsi = a.get("state", "").strip()
+            kodepos  = a.get("postcode", "").strip()
+
+            parts = [jalan, kel, kec, kabkota, provinsi, kodepos]
+            parts = [p for p in parts if p]
+            return ", ".join(parts) if parts else data.get("display_name", f"({_fmt_coord(lat)}, {_fmt_coord(lon)})")
+
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, OSError) as e:
+            last_err = e
+            if attempt < attempts:
+                _time.sleep(2 * attempt)
+            continue
+
+    # semua attempt gagal — kembalikan label koordinat singkat
+    return f"({_fmt_coord(lat)}, {_fmt_coord(lon)})"
+
+
+def _fmt_coord(v: float) -> str:
+    v = abs(v)
+    if v == int(v):
+        return str(int(v))
+    return f"{v:.5f}".rstrip("0").rstrip(".")
+
 
 def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
                   location: str = None, shift_id: int = None) -> dict:
@@ -290,8 +373,47 @@ def catat_absensi(nip: str, nama: str, tipe: str, confidence: float,
     tanggal   = now.date()
     waktu_str = now.strftime("%H:%M:%S")
 
+    # Jika location masih berupa koordinat mentah (mis. "-7.23136, 112.76195"),
+    # ubah jadi teks yang lebih terbaca sebelum disimpan.
+    if location and re.match(r'^-?\d+\.?\d*\s*,\s*-?\d+\.?\d*$', location.strip()):
+        parts = [p.strip() for p in location.split(",")]
+        if len(parts) == 2:
+            try:
+                lat = float(parts[0]); lon = float(parts[1])
+                lat_d = "Lintang " + (str(abs(lat)) if lat == int(lat) else f"{lat:.5f}").rstrip("0").rstrip(".")
+                lon_d = "Bujur " + (str(abs(lon)) if lon == int(lon) else f"{lon:.5f}").rstrip("0").rstrip(".")
+                loc_label = "(" + ", ".join([lat_d, lon_d]) + ")"
+                if location.strip() != loc_label:
+                    location = loc_label
+            except (ValueError, TypeError):
+                pass
+
+    # ── Reverse-geocode koordinat mentah jadi teks alamat (server-side) ──
+    coord_match = None
+    if location and isinstance(location, str):
+        lm = re.match(r"^\\(Lintang\\s+(-?[\\d.]+)\\s*,\\s*Bujur\\s+(-?[\\d.]+)\\)$", location.strip())
+        if lm:
+            coord_match = (float(lm.group(1)), float(lm.group(2)))
+        else:
+            rm = re.match(r"^(-?[\\d.]+)\\s*,\\s*(-?[\\d.]+)$", location.strip())
+            if rm:
+                coord_match = (float(rm.group(1)), float(rm.group(2)))
+
+    if coord_match:
+        lat, lon = coord_match
+        try:
+            location = _reverse_geocode(lat, lon)
+        except Exception:
+            # fallback: label koordinat yang lebih ringkas
+            def _f(v):
+                v = abs(v)
+                if v == int(v):
+                    return str(int(v))
+                return f"{v:.5f}".rstrip("0").rstrip(".")
+            location = f"({_f(lat)}, {_f(lon)})"
+
     if location and len(location) > 255:
-        location = location[:252] + "..."
+        location = location[:252] + " ..."
 
     log_payload = {
         "input_nip": nip,
@@ -518,7 +640,7 @@ def get_absensi_hari_ini():
 
     try:
         conn = get_db_connection()
-        cur = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur = conn.cursor(pymysql.cursors.DictCursor)
 
         cur.execute("""
             SELECT
@@ -681,7 +803,7 @@ def _fmt_pulang_awal(menit):
 def get_absensi_range(tgl_awal: str, tgl_akhir: str):
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('''
             SELECT
                 a.id AS absensi_id,
@@ -935,7 +1057,7 @@ def _unknown(msg=""):
 def get_shift_list():
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('SELECT * FROM shift_master ORDER BY jam_masuk')
         rows = [dict(r) for r in cur.fetchall()]
         cur.close(); conn.close()
@@ -996,7 +1118,7 @@ def edit_shift(shift_id: int, nama_shift, jam_masuk, jam_pulang,
 def get_shift_karyawan():
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('''
             SELECT k.id AS karyawan_id, k.nama, k.nip, d.nama AS divisi,
                    sm.id AS shift_id, sm.nama_shift,
@@ -1030,9 +1152,8 @@ def assign_shift(karyawan_id: int, shift_id: int, berlaku_dari: str,
         cur.execute('''
             INSERT INTO shift_karyawan (karyawan_id, shift_id, berlaku_dari, berlaku_sampai)
             VALUES (%s, %s, %s, %s)
-            ON CONFLICT (karyawan_id, berlaku_dari)
-            DO UPDATE SET shift_id = EXCLUDED.shift_id,
-                          berlaku_sampai = EXCLUDED.berlaku_sampai
+            ON DUPLICATE KEY UPDATE shift_id = VALUES(shift_id),
+                                    berlaku_sampai = VALUES(berlaku_sampai)
         ''', (karyawan_id, shift_id, berlaku_dari, berlaku_sampai or None))
         conn.commit(); cur.close(); conn.close()
         return {'success': True, 'msg': 'Shift karyawan berhasil diassign'}
@@ -1053,7 +1174,7 @@ def hapus_shift_karyawan(sk_id: int) -> dict:
 def get_absensi_karyawan(karyawan_id: int, limit: int = 30) -> list:
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('''
             SELECT a.tanggal, a.check_in, a.check_out, a.location,
                    k.nip, sm.nama_shift, sm.jam_masuk, sm.jam_pulang,
@@ -1136,7 +1257,7 @@ def buat_overtime_request(karyawan_id: int, nip: str, nama: str,
 def get_overtime_requests(karyawan_id: int = None) -> list:
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         if karyawan_id:
             cur.execute('SELECT * FROM overtime_request WHERE karyawan_id = %s ORDER BY dibuat DESC', (karyawan_id,))
         else:
@@ -1191,7 +1312,7 @@ def buat_home_early_request(karyawan_id: int, nip: str, nama: str,
 def get_home_early_requests(karyawan_id: int = None) -> list:
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         if karyawan_id:
             cur.execute('SELECT * FROM home_early_request WHERE karyawan_id = %s ORDER BY dibuat DESC', (karyawan_id,))
         else:
@@ -1228,7 +1349,7 @@ def update_home_early_status(req_id: int, status: str, catatan: str = '') -> dic
 def get_divisi_list():
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('SELECT * FROM divisi ORDER BY nama')
         rows = [dict(r) for r in cur.fetchall()]
         cur.close(); conn.close()
@@ -1303,12 +1424,12 @@ def edit_user(user_id: int, email: str, username: str, role: str, nip: str = Non
         cur  = conn.cursor()
         if password:
             cur.execute(
-                'UPDATE "user" SET email=%s, username=%s, role=%s, nip=%s, password=%s WHERE id=%s',
+                'UPDATE `user` SET email=%s, username=%s, role=%s, nip=%s, password=%s WHERE id=%s',
                 (email, username, role, nip or None, generate_password_hash(password), user_id)
             )
         else:
             cur.execute(
-                'UPDATE "user" SET email=%s, username=%s, role=%s, nip=%s WHERE id=%s',
+                'UPDATE `user` SET email=%s, username=%s, role=%s, nip=%s WHERE id=%s',
                 (email, username, role, nip or None, user_id)
             )
         conn.commit(); cur.close(); conn.close()
@@ -1322,7 +1443,7 @@ def edit_user(user_id: int, email: str, username: str, role: str, nip: str = Non
 def get_gaji_list():
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('''
             SELECT g.id, g.karyawan_id, k.nama, k.nip, d.nama AS divisi, g.gaji_harian, g.diupdate
             FROM gaji_pokok g
@@ -1345,8 +1466,7 @@ def upsert_gaji(karyawan_id: int, gaji_harian: float) -> dict:
         cur.execute('''
             INSERT INTO gaji_pokok (karyawan_id, gaji_harian)
             VALUES (%s, %s)
-            ON CONFLICT (karyawan_id)
-            DO UPDATE SET gaji_harian=EXCLUDED.gaji_harian, diupdate=NOW()
+            ON DUPLICATE KEY UPDATE gaji_harian=VALUES(gaji_harian), diupdate=NOW()
         ''', (karyawan_id, gaji_harian))
         conn.commit(); cur.close(); conn.close()
         return {'success': True, 'msg': 'Gaji pokok berhasil disimpan'}
@@ -1370,7 +1490,7 @@ def hapus_gaji(gaji_id: int) -> dict:
 def get_potongan_list():
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('SELECT * FROM potongan_config ORDER BY jenis')
         rows = [dict(r) for r in cur.fetchall()]
         cur.close(); conn.close()
@@ -1387,8 +1507,7 @@ def upsert_potongan(jenis: str, nominal: float, keterangan: str = '') -> dict:
         cur.execute('''
             INSERT INTO potongan_config (jenis, nominal, keterangan)
             VALUES (%s, %s, %s)
-            ON CONFLICT (jenis)
-            DO UPDATE SET nominal=EXCLUDED.nominal, keterangan=EXCLUDED.keterangan, diupdate=NOW()
+            ON DUPLICATE KEY UPDATE nominal=VALUES(nominal), keterangan=VALUES(keterangan), diupdate=NOW()
         ''', (jenis, nominal, keterangan))
         conn.commit(); cur.close(); conn.close()
         return {'success': True, 'msg': f"Potongan '{jenis}' berhasil disimpan"}
@@ -1412,7 +1531,7 @@ def hapus_potongan(potongan_id: int) -> dict:
 def get_lembur_rate_list():
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('''
             SELECT lr.id, lr.divisi_id, d.nama AS jabatan, lr.rate_per_jam, lr.keterangan, lr.diupdate
             FROM lembur_rate lr
@@ -1434,8 +1553,7 @@ def upsert_lembur_rate(divisi_id: int, rate_per_jam: float, keterangan: str = ''
         cur.execute('''
             INSERT INTO lembur_rate (divisi_id, rate_per_jam, keterangan)
             VALUES (%s, %s, %s)
-            ON CONFLICT (divisi_id)
-            DO UPDATE SET rate_per_jam=EXCLUDED.rate_per_jam, keterangan=EXCLUDED.keterangan, diupdate=NOW()
+            ON DUPLICATE KEY UPDATE rate_per_jam=VALUES(rate_per_jam), keterangan=VALUES(keterangan), diupdate=NOW()
         ''', (divisi_id, rate_per_jam, keterangan))
         conn.commit(); cur.close(); conn.close()
         return {'success': True, 'msg': 'Rate lembur berhasil disimpan'}
@@ -1462,12 +1580,13 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
     Gaji harian DIPRORATA sesuai jam kerja aktual vs jam kerja normal shift:
         gaji_hari = (gaji_harian / jam_normal_shift) * jam_kerja_dibayar
     Jam kerja dibayar = min(durasi_aktual, jam_normal_shift) -> kelebihan jam
-    dianggap lembur dan dibayar terpisah lewat overtime_request yang approved.
+    dianggap lembur dan dibayar terpisah lewat overtime_request yang diajukan
+    (approved + pending, kecuali ditolak).
     Selisih (jam_normal - durasi_aktual) dicatat sebagai "pulang cepat".
     """
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
 
         # Ambil semua absensi dalam range (+ melewati_tengah_malam utk hitung durasi shift normal)
         cur.execute('''
@@ -1493,11 +1612,12 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
         ''', (tgl_awal, tgl_akhir))
         izin_map = {r['karyawan_id']: int(r['jumlah']) for r in cur.fetchall()}
 
-        # Overtime approved
+        # Overtime: semua request yang DIAJUKAN (approved + pending),
+        # kecuali yang ditolak — kolom Lembur dihitung dari request karyawan
         cur.execute('''
             SELECT karyawan_id, tanggal, jam_mulai, jam_selesai
             FROM overtime_request
-            WHERE status='approved'
+            WHERE status <> 'rejected'
               AND tanggal BETWEEN %s AND %s
         ''', (tgl_awal, tgl_akhir))
         overtime_rows = cur.fetchall()
@@ -1520,9 +1640,9 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
         cur.execute('''
             SELECT karyawan_id, SUM(nominal) as total_bonus
             FROM bonus_bulanan
-            WHERE periode BETWEEN DATE_TRUNC('month', %s::date) AND DATE_TRUNC('month', %s::date)
+            WHERE periode BETWEEN %s AND %s
             GROUP BY karyawan_id
-        ''', (tgl_awal, tgl_akhir))
+        ''', (str(tgl_awal)[:7] + '-01', str(tgl_akhir)[:7] + '-01'))
         bonus_map = {r['karyawan_id']: float(r['total_bonus']) for r in cur.fetchall()}
 
         cur.close(); conn.close()
@@ -1617,9 +1737,10 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
             gaji_kotor        = round(d['gaji_kotor'], 2)   # sudah prorata per hari
             p_lupa_absen      = pot_lupa_absen * d['lupa_absen']
             p_terlambat       = pot_terlambat * d['terlambat']
+            pot_pulang_cepat  = pot_map.get('pulang_cepat', 0) * d['pulang_cepat_jam']
             bonus_lembur      = rate_lembur * lembur_jam
             bonus_bulanan     = bonus_map.get(kid, 0)
-            total_terima      = gaji_kotor - p_lupa_absen - p_terlambat + bonus_lembur + bonus_bulanan
+            total_terima      = gaji_kotor - p_lupa_absen - p_terlambat - pot_pulang_cepat + bonus_lembur + bonus_bulanan
 
             result.append({
                 'no':                 i + 1,
@@ -1639,6 +1760,7 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
                 'gaji_kotor':         gaji_kotor,
                 'potongan_lupa':      p_lupa_absen,
                 'potongan_terlambat': p_terlambat,
+                'potongan_pulang_cepat': pot_pulang_cepat,
                 'bonus_lembur':       bonus_lembur,
                 'bonus_bulanan':      bonus_bulanan,
                 'total_terima':       total_terima,
@@ -1653,11 +1775,11 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
 def get_izin_sakit_list(karyawan_id: int = None, tgl_awal: str = None, tgl_akhir: str = None) -> list:
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         if karyawan_id:
             cur.execute('''
                 SELECT iz.id, iz.karyawan_id, k.nama, k.nip, d.nama AS divisi,
-                       iz.tanggal, iz.jenis, iz.keterangan, iz.dibuat
+                       iz.tanggal, iz.jenis, iz.keterangan, iz.bukti_file, iz.dibuat
                 FROM izin_sakit iz JOIN karyawan k ON k.id = iz.karyawan_id
                 LEFT JOIN divisi d ON d.id = k.divisi_id
                 WHERE iz.karyawan_id = %s ORDER BY iz.tanggal DESC
@@ -1665,7 +1787,7 @@ def get_izin_sakit_list(karyawan_id: int = None, tgl_awal: str = None, tgl_akhir
         elif tgl_awal and tgl_akhir:
             cur.execute('''
                 SELECT iz.id, iz.karyawan_id, k.nama, k.nip, d.nama AS divisi,
-                       iz.tanggal, iz.jenis, iz.keterangan, iz.dibuat
+                       iz.tanggal, iz.jenis, iz.keterangan, iz.bukti_file, iz.dibuat
                 FROM izin_sakit iz JOIN karyawan k ON k.id = iz.karyawan_id
                 LEFT JOIN divisi d ON d.id = k.divisi_id
                 WHERE iz.tanggal BETWEEN %s AND %s ORDER BY iz.tanggal DESC
@@ -1673,7 +1795,7 @@ def get_izin_sakit_list(karyawan_id: int = None, tgl_awal: str = None, tgl_akhir
         else:
             cur.execute('''
                 SELECT iz.id, iz.karyawan_id, k.nama, k.nip, d.nama AS divisi,
-                       iz.tanggal, iz.jenis, iz.keterangan, iz.dibuat
+                       iz.tanggal, iz.jenis, iz.keterangan, iz.bukti_file, iz.dibuat
                 FROM izin_sakit iz JOIN karyawan k ON k.id = iz.karyawan_id
                 LEFT JOIN divisi d ON d.id = k.divisi_id
                 ORDER BY iz.tanggal DESC
@@ -1689,27 +1811,29 @@ def get_izin_sakit_list(karyawan_id: int = None, tgl_awal: str = None, tgl_akhir
         return []
 
 
-def tambah_izin_sakit(karyawan_id: int, tanggal: str, jenis: str, keterangan: str = '') -> dict:
+def tambah_izin_sakit(karyawan_id: int, tanggal: str, jenis: str, keterangan: str = '', bukti_file: str = None) -> dict:
     try:
         conn = get_db_connection()
         cur  = conn.cursor()
         cur.execute(
-            'INSERT INTO izin_sakit (karyawan_id, tanggal, jenis, keterangan) VALUES (%s, %s, %s, %s)',
-            (karyawan_id, tanggal, jenis, keterangan or None)
+            'INSERT INTO izin_sakit (karyawan_id, tanggal, jenis, keterangan, bukti_file) VALUES (%s, %s, %s, %s, %s)',
+            (karyawan_id, tanggal, jenis, keterangan or None, bukti_file)
         )
+    
+        new_id = cur.lastrowid
         conn.commit(); cur.close(); conn.close()
-        return {'success': True, 'msg': 'Data izin/sakit berhasil ditambahkan'}
+        return {'success': True, 'msg': 'Data izin/sakit berhasil ditambahkan', 'id': new_id}
     except Exception as e:
         return {'success': False, 'msg': str(e)}
 
 
-def edit_izin_sakit(izin_id: int, tanggal: str, jenis: str, keterangan: str = '') -> dict:
+def edit_izin_sakit(izin_id: int, tanggal: str, jenis: str, keterangan: str = '', bukti_file: str = None) -> dict:
     try:
         conn = get_db_connection()
         cur  = conn.cursor()
         cur.execute(
-            'UPDATE izin_sakit SET tanggal=%s, jenis=%s, keterangan=%s WHERE id=%s',
-            (tanggal, jenis, keterangan or None, izin_id)
+            'UPDATE izin_sakit SET tanggal=%s, jenis=%s, keterangan=%s, bukti_file=%s WHERE id=%s',
+            (tanggal, jenis, keterangan or None, bukti_file, izin_id)
         )
         conn.commit(); cur.close(); conn.close()
         return {'success': True, 'msg': 'Data izin/sakit berhasil diupdate'}
@@ -1733,7 +1857,7 @@ def hapus_izin_sakit(izin_id: int) -> dict:
 def get_absensi_by_id(absensi_id: int) -> dict:
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('''
             SELECT a.id, a.karyawan_id, k.nama, a.tanggal,
                    a.check_in, a.check_out, a.location, a.shift_id
@@ -1811,7 +1935,7 @@ def hapus_absensi(absensi_id: int, admin_id) -> dict:
 def get_shift_aktif_karyawan(karyawan_id: int) -> dict:
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('''
             SELECT sm.* FROM shift_karyawan sk
             JOIN shift_master sm ON sm.id = sk.shift_id
@@ -1834,7 +1958,7 @@ def get_bonus_list(periode: str = None) -> list:
     """List bonus bulanan. periode format 'YYYY-MM-01' (opsional filter per bulan)."""
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         if periode:
             cur.execute('''
                 SELECT b.id, b.karyawan_id, k.nama, k.nip, d.nama AS divisi,
@@ -1844,7 +1968,7 @@ def get_bonus_list(periode: str = None) -> list:
                 LEFT JOIN divisi d ON d.id = k.divisi_id
                 WHERE b.periode = %s
                 ORDER BY k.nama
-            ''', (periode,))
+            ''', (periode[:7] + '-01',))
         else:
             cur.execute('''
                 SELECT b.id, b.karyawan_id, k.nama, k.nip, d.nama AS divisi,
@@ -1876,8 +2000,7 @@ def upsert_bonus(karyawan_id: int, periode: str, nominal: float, keterangan: str
         cur.execute('''
             INSERT INTO bonus_bulanan (karyawan_id, periode, nominal, keterangan)
             VALUES (%s, %s, %s, %s)
-            ON CONFLICT (karyawan_id, periode)
-            DO UPDATE SET nominal=EXCLUDED.nominal, keterangan=EXCLUDED.keterangan, diupdate=NOW()
+            ON DUPLICATE KEY UPDATE nominal=VALUES(nominal), keterangan=VALUES(keterangan), diupdate=NOW()
         ''', (karyawan_id, periode, nominal, keterangan or None))
         conn.commit(); cur.close(); conn.close()
         return {'success': True, 'msg': 'Bonus bulanan berhasil disimpan'}
@@ -1902,7 +2025,7 @@ def get_shift_karyawan_tanggal(tanggal: str = None):
         tanggal = date.today().isoformat()
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('''
             SELECT k.id AS karyawan_id, k.nama, k.nip, dv.nama AS divisi,
                    sk.id AS sk_id, sm.id AS shift_id, sm.nama_shift,
@@ -1932,7 +2055,7 @@ def get_shift_karyawan_tanggal(tanggal: str = None):
 def get_grup_shift_list() -> list:
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('''
             SELECT g.id, g.nama_grup, g.tanggal_mulai, g.keterangan,
                    COUNT(a.id) AS jumlah_anggota
@@ -1955,7 +2078,7 @@ def get_grup_shift_detail(grup_id: int) -> dict:
     """Return grup + pola (4 minggu) + anggota."""
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
 
         cur.execute('SELECT * FROM grup_shift WHERE id=%s', (grup_id,))
         grup = dict(cur.fetchone() or {})
@@ -1999,7 +2122,7 @@ def tambah_grup_shift(nama_grup: str, tanggal_mulai: str, keterangan: str = '') 
         cur  = conn.cursor()
         cur.execute('''
             INSERT INTO grup_shift (nama_grup, tanggal_mulai, keterangan)
-            VALUES (%s, %s, %s) RETURNING id
+            VALUES (%s, %s, %s)
         ''', (nama_grup.strip(), tanggal_mulai, keterangan or None))
         conn.commit(); cur.close(); conn.close()
         return {'success': True, 'msg': f'Grup {nama_grup} berhasil dibuat'}
@@ -2027,8 +2150,7 @@ def set_pola_grup_shift(grup_id: int, pola: dict) -> dict:
             cur.execute('''
                 INSERT INTO grup_shift_pola (grup_id, minggu_ke, shift_id)
                 VALUES (%s, %s, %s)
-                ON CONFLICT (grup_id, minggu_ke)
-                DO UPDATE SET shift_id = EXCLUDED.shift_id
+                ON DUPLICATE KEY UPDATE shift_id = VALUES(shift_id)
             ''', (grup_id, int(minggu_ke), int(shift_id)))
         conn.commit(); cur.close(); conn.close()
         return {'success': True, 'msg': 'Pola rotasi berhasil disimpan'}
@@ -2043,9 +2165,10 @@ def set_anggota_grup_shift(grup_id: int, karyawan_ids: list) -> dict:
         cur  = conn.cursor()
         # Hapus dari grup lain dulu (1 karyawan hanya boleh 1 grup)
         if karyawan_ids:
+            placeholders = ','.join(['%s'] * len(karyawan_ids))
             cur.execute(
-                'DELETE FROM grup_shift_anggota WHERE karyawan_id = ANY(%s)',
-                (karyawan_ids,)
+                f'DELETE FROM grup_shift_anggota WHERE karyawan_id IN ({placeholders})',
+                karyawan_ids
             )
         # Hapus anggota lama grup ini
         cur.execute('DELETE FROM grup_shift_anggota WHERE grup_id=%s', (grup_id,))
@@ -2080,7 +2203,7 @@ def get_jadwal_grup_4minggu(karyawan_id: int) -> list:
     from datetime import date, timedelta
     try:
         conn = get_db_connection()
-        cur  = conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
 
         # Cari grup karyawan
         cur.execute('''

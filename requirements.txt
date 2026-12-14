@@ -5,6 +5,7 @@ numpy
 flask
 flask-cors
 python-dotenv
+PyMySQL
 pandas
 Pillow
 openpyxl

@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}Potongan · Face ID{% endblock %}
 {% block title_short %}<i class="bi bi-scissors me-1"></i> Potongan{% endblock %}
 {% block content %}
@@ -130,17 +130,5 @@
 </div>
 {% endblock %}
 {% block scripts %}
-<script>
-function openEditPotongan(jenis, nominal, ket) {
-  document.getElementById('ep-jenis').value = jenis;
-  const display = document.getElementById('ep-nominal');
-  display.value = formatRupiah(nominal);
-  display.nextElementSibling.value = nominal;
-  document.getElementById('ep-ket').value = ket;
-  new bootstrap.Modal(document.getElementById('modalEditPotongan')).show();
-}
-function syncJenis(val) {
-  // auto-fill keterangan hint
-}
-</script>
+<script src="{{ url_for('static', filename='js/admin_potongan.js') }}"></script>
 {% endblock %}

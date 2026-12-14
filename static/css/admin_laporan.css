@@ -1,0 +1,33 @@
+  .form-input[type="date"]::-webkit-calendar-picker-indicator { opacity:.7; cursor:pointer; }
+  .badge-tepat   { background:rgba(34,197,94,.12)!important; color:var(--green)!important; border:1px solid rgba(34,197,94,.25)!important; }
+  .badge-lambat  { background:rgba(239,68,68,.12)!important; color:var(--red)!important;   border:1px solid rgba(239,68,68,.25)!important; }
+  .badge-noshift { background:rgba(107,114,128,.12)!important;color:var(--muted)!important;border:1px solid rgba(107,114,128,.2)!important; }
+  .badge-anomali { background:rgba(245,158,11,.14)!important; color:var(--amber, #d97706)!important; border:1px solid rgba(245,158,11,.3)!important; }
+  .badge-pulangawal { background:rgba(245,158,11,.12)!important; color:var(--amber, #d97706)!important; border:1px solid rgba(245,158,11,.25)!important; }
+
+  /* ── Filter chips ── */
+  .chip-row { display:flex; flex-wrap:wrap; gap:7px; }
+  .chip {
+    display:inline-flex; align-items:center; gap:5px;
+    padding:5px 13px; border-radius:99px; font-size:.76rem; font-weight:600;
+    border:1px solid var(--border); color:var(--muted); cursor:pointer;
+    background:var(--surface); transition:all .15s;
+  }
+  .chip:hover { border-color:var(--accent); color:var(--accent); }
+  .chip.active { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .chip .dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
+
+  /* ── Quick date presets ── */
+  .preset-btn {
+    padding:6px 12px; border-radius:8px; font-size:.75rem; font-weight:600;
+    border:1px solid var(--border); background:var(--surface); color:var(--muted);
+    cursor:pointer; transition:all .15s; white-space:nowrap;
+  }
+  .preset-btn:hover { border-color:var(--accent); color:var(--accent); }
+
+  /* ── Table: merged karyawan / shift block ── */
+  .cell-name { font-weight:600; }
+  .cell-sub { font-size:.7rem; color:var(--muted); }
+  .time-stack { display:flex; flex-direction:column; line-height:1.35; }
+  .time-in  { color:var(--green); font-weight:600; font-variant-numeric:tabular-nums; }
+  .time-out { color:var(--amber); font-weight:600; font-variant-numeric:tabular-nums; }

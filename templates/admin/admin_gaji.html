@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}Gaji Pokok · Face ID{% endblock %}
 {% block title_short %}<i class="bi bi-cash-stack me-1"></i> Gaji Pokok{% endblock %}
 {% block content %}
@@ -112,13 +112,5 @@
 </div>
 {% endblock %}
 {% block scripts %}
-<script>
-function openEditGaji(kid, gaji) {
-  document.getElementById('eg-kid').value = kid;
-  const display = document.getElementById('eg-gaji');
-  display.value = formatRupiah(gaji);
-  display.nextElementSibling.value = gaji;
-  new bootstrap.Modal(document.getElementById('modalEditGaji')).show();
-}
-</script>
+<script src="{{ url_for('static', filename='js/admin_gaji.js') }}"></script>
 {% endblock %}

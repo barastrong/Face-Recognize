@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}Rate Lembur · Face ID{% endblock %}
 {% block title_short %}<i class="bi bi-clock-history me-1"></i> Rate Lembur{% endblock %}
 {% block content %}
@@ -140,14 +140,5 @@
 </div>
 {% endblock %}
 {% block scripts %}
-<script>
-function openEditRate(divisiId, rate, ket) {
-  document.getElementById('er-divisi').value = divisiId;
-  const display = document.getElementById('er-rate');
-  display.value = formatRupiah(rate);
-  display.nextElementSibling.value = rate;
-  document.getElementById('er-ket').value = ket;
-  new bootstrap.Modal(document.getElementById('modalEditRate')).show();
-}
-</script>
+<script src="{{ url_for('static', filename='js/admin_lembur_rate.js') }}"></script>
 {% endblock %}

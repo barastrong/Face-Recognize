@@ -1,13 +1,8 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}Laporan Gaji · Face ID{% endblock %}
 {% block title_short %}<i class="bi bi-receipt me-1"></i> Laporan Gaji{% endblock %}
 {% block content %}
-<style>
-  .form-input[type="date"]::-webkit-calendar-picker-indicator { opacity:.7; cursor:pointer; }
-  .th-group { background:rgba(79,70,229,.06); font-size:.68rem; text-align:center; }
-  .td-rp { font-variant-numeric:tabular-nums; white-space:nowrap; }
-  .td-num { text-align:right; }
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_laporan_gaji.css') }}">
 
 <div class="page-header">
   <div>
@@ -87,6 +82,15 @@
       </div>
     </div>
   </div>
+  <div class="col-6 col-lg-3">
+    <div class="card metric-card">
+      <div class="metric-icon bg-red-soft"><i class="bi bi-bandaid"></i></div>
+      <div class="metric-num c-red" style="font-size:1.2rem;">
+        {{ data | sum(attribute='izin_sakit') }}
+      </div>
+      <div class="metric-lbl">Total Izin/Sakit</div>
+    </div>
+  </div>
 </div>
 {% endif %}
 
@@ -100,7 +104,7 @@
           <th rowspan="2" style="vertical-align:middle;">Nama Karyawan</th>
           <th rowspan="2" style="vertical-align:middle;">Divisi/Jabatan</th>
           <th rowspan="2" style="vertical-align:middle;">Gaji Pokok/Hari</th>
-          <th class="th-group" colspan="4">Kehadiran</th>
+          <th class="th-group" colspan="5">Kehadiran</th>
           <th rowspan="2" style="vertical-align:middle;">Lembur (Jam)</th>
           <th rowspan="2" style="vertical-align:middle;">Gaji Kotor</th>
           <th class="th-group" colspan="2">Potongan</th>
@@ -111,7 +115,8 @@
         <tr>
           <th class="th-group">Masuk</th>
           <th class="th-group">Lupa Absen</th>
-          <th class="th-group">Telat/Pulang Cepat</th>
+          <th class="th-group">Terlambat</th>
+          <th class="th-group" style="color:var(--red);">Izin/Sakit</th>
           <th class="th-group">Pulang Cepat (Jam)</th>
           <th class="th-group">Lupa Absen</th>
           <th class="th-group">Terlambat</th>
@@ -141,6 +146,11 @@
               <span class="status-badge badge-lambat" style="background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25);">{{ d.terlambat }}</span>
             {% else %}<span class="td-muted">0</span>{% endif %}
           </td>
+          <td class="td-num" style="text-align:right;color:var(--red);">
+            {% if d.izin_sakit > 0 %}
+              <span class="status-badge" style="background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25);">{{ d.izin_sakit }}</span>
+            {% else %}<span class="td-muted">0</span>{% endif %}
+          </td>
           <td class="td-num td-muted">
             {% if d.pulang_cepat_jam and d.pulang_cepat_jam > 0 %}
               <span class="status-badge" style="background:rgba(245,158,11,.12);color:var(--amber, #f59e0b);border:1px solid rgba(245,158,11,.25);">{{ d.pulang_cepat_fmt }}</span>
@@ -156,7 +166,7 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="14" style="text-align:center;color:var(--muted);padding:36px;">
+          <td colspan="17" style="text-align:center;color:var(--muted);padding:36px;">
             Tidak ada data di rentang tanggal ini
           </td>
         </tr>

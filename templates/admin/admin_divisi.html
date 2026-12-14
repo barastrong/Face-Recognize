@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}Divisi · Admin{% endblock %}
 {% block title_short %}<i class="bi bi-diagram-3"></i> Kelola Divisi{% endblock %}
 {% block content %}
@@ -119,12 +119,5 @@
 
 {% endblock %}
 {% block scripts %}
-<script>
-function openEdit(id, nama, ket) {
-  document.getElementById('edit-nama').value = nama;
-  document.getElementById('edit-ket').value = ket;
-  document.getElementById('edit-form').action = '/admin/divisi/edit/' + id;
-  new bootstrap.Modal(document.getElementById('modalEdit')).show();
-}
-</script>
+<script src="{{ url_for('static', filename='js/admin_divisi.js') }}"></script>
 {% endblock %}

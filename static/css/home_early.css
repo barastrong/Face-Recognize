@@ -1,0 +1,17 @@
+  .time-preview {
+    display:flex; align-items:center; gap:10px;
+    background:rgba(15,23,42,.04); border:1px solid var(--border);
+    border-radius:10px; padding:11px 14px; margin-top:14px;
+  }
+  .time-block { text-align:center; }
+  .time-block .lbl { font-size:.63rem; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
+  .time-block .val { font-size:1.1rem; font-weight:700; font-variant-numeric:tabular-nums; }
+  .diff-badge { margin-left:auto; border-radius:8px; padding:5px 13px; text-align:center; }
+  .diff-badge .lbl { font-size:.63rem; color:var(--muted); }
+  .diff-badge .val { font-size:.88rem; font-weight:700; }
+
+  .form-panel {
+    overflow:hidden; max-height:0; opacity:0;
+    transition:max-height .35s ease, opacity .25s ease;
+  }
+  .form-panel.open { max-height:750px; opacity:1; }

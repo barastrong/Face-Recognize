@@ -1,0 +1,4 @@
+  .form-input[type="date"]::-webkit-calendar-picker-indicator { opacity:.7; cursor:pointer; }
+  .th-group { background:rgba(79,70,229,.06); font-size:.68rem; text-align:center; }
+  .td-rp { font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .td-num { text-align:right; }

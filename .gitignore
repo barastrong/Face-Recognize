@@ -1,0 +1,35 @@
+# ── Rahasia & konfigurasi lokal ──────────────────────────────
+.env
+.env.*
+
+# ── Python ───────────────────────────────────────────────────
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# ── Data lokal (jangan masuk GitHub) ─────────────────────────
+logs/
+uploads/
+registered_faces/
+*.pkl
+*.onnx
+
+# ── Editor / OS ──────────────────────────────────────────────
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# ── Script & catatan lokal ───────────────────────────────────
+agents.md
+readme.md
+adress.py
+location.py
+get.py
+update.py
+delete.py
+debug_db.py
+debug_login.py
+table.py
+migrate_bukti_file.py

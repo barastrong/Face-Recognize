@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}Kelola Pulang Awal · Admin{% endblock %}
 {% block title_short %}<i class="bi bi-door-open"></i> Kelola Pulang Awal{% endblock %}
 {% block content %}
@@ -148,12 +148,5 @@
 
 {% endblock %}
 {% block scripts %}
-<script>
-  function openReview(id, nama, tanggal, jam) {
-    document.getElementById('modal-info').textContent = nama + ' · ' + tanggal + ' · Ingin pulang: ' + jam;
-    document.getElementById('modal-form').action = '/admin/home-early/' + id + '/update';
-    var modal = new bootstrap.Modal(document.getElementById('modalReview'));
-    modal.show();
-  }
-</script>
+<script src="{{ url_for('static', filename='js/admin_home_early.js') }}"></script>
 {% endblock %}

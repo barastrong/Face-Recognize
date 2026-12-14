@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}Izin & Sakit · Admin{% endblock %}
 {% block title_short %}<i class="bi bi-bandaid"></i> Izin & Sakit{% endblock %}
 {% block content %}
@@ -68,6 +68,7 @@
         <thead>
           <tr>
             <th>No</th>
+            <th>Bukti</th>
             <th>Nama</th>
             <th>NIP</th>
             <th>Divisi</th>
@@ -82,6 +83,17 @@
           {% for r in data %}
           <tr>
             <td class="td-muted">{{ loop.index }}</td>
+            <td class="td-muted" style="white-space:nowrap;">
+              {% if r.bukti_file %}
+              <a href="{{ url_for('admin_izin_sakit_bukti', izin_id=r.id) }}"
+                 class="text-decoration-none" style="color:var(--accent);cursor:pointer;font-size:.8rem;"
+                 title="Download bukti">
+                <i class="bi bi-download"></i> Download
+              </a>
+              {% else %}
+              <span style="color:var(--muted);font-size:.75rem;">–</span>
+              {% endif %}
+            </td>
             <td><strong>{{ r.nama }}</strong></td>
             <td class="td-muted">{{ r.nip or '-' }}</td>
             <td class="td-muted">{{ r.divisi or '-' }}</td>
@@ -117,7 +129,7 @@
           </tr>
           {% else %}
           <tr>
-            <td colspan="9" class="text-center" style="color:var(--muted);padding:32px;">Tidak ada data</td>
+            <td colspan="10" class="text-center" style="color:var(--muted);padding:32px;">Tidak ada data</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -207,16 +219,5 @@
 
 {% endblock %}
 {% block scripts %}
-<script>
-  function openTambah() {
-    new bootstrap.Modal(document.getElementById('modalTambah')).show();
-  }
-  function openEdit(id, tanggal, jenis, keterangan) {
-    document.getElementById('form-edit').action = '/admin/izin-sakit/edit/' + id;
-    document.getElementById('edit-tanggal').value = tanggal;
-    document.getElementById('edit-jenis').value = jenis;
-    document.getElementById('edit-keterangan').value = keterangan;
-    new bootstrap.Modal(document.getElementById('modalEdit')).show();
-  }
-</script>
+<script src="{{ url_for('static', filename='js/admin_izin_sakit.js') }}"></script>
 {% endblock %}

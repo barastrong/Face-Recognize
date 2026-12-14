@@ -2,30 +2,7 @@
 {% block title %}Permintaan Lembur · Face ID{% endblock %}
 {% block title_short %}<i class="bi bi-hourglass-split me-1"></i> Permintaan Lembur{% endblock %}
 {% block content %}
-<style>
-  .time-preview {
-    display:flex; align-items:center; gap:10px;
-    background:rgba(15,23,42,.04); border:1px solid var(--border);
-    border-radius:10px; padding:11px 14px; margin-top:14px;
-  }
-  .time-block { text-align:center; }
-  .time-block .lbl { font-size:.63rem; color:var(--muted); text-transform:uppercase; letter-spacing:.05em; }
-  .time-block .val { font-size:1.1rem; font-weight:700; font-variant-numeric:tabular-nums; }
-  .dur-badge {
-    margin-left:auto;
-    background:var(--accent-dim); border:1px solid rgba(108,99,255,.3);
-    border-radius:8px; padding:5px 13px; text-align:center;
-  }
-  .dur-badge .lbl { font-size:.63rem; color:var(--muted); }
-  .dur-badge .val { font-size:.88rem; font-weight:700; color:var(--accent); }
-
-  /* Slide panel */
-  .form-panel {
-    overflow:hidden; max-height:0; opacity:0;
-    transition:max-height .35s ease, opacity .25s ease;
-  }
-  .form-panel.open { max-height:750px; opacity:1; }
-</style>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/overtime.css') }}">
 
 <div class="page-header">
   <div>
@@ -150,72 +127,6 @@
 
 {% endblock %}
 {% block scripts %}
-<script>
-  var shiftPulang = "{{ (shift.jam_pulang|string)[:5] if shift else '' }}";
-  function pad(n) { return String(n).padStart(2,'0'); }
-  function toMinutes(t) { var p = t.split(':'); return parseInt(p[0],10)*60 + parseInt(p[1],10); }
-
-  var mulaiEl   = document.getElementById('mulai');
-  var selesaiEl = document.getElementById('selesai');
-
-  // Default jam: mulai dari jam pulang shift, selesai 1 jam setelahnya
-  var defMulaiH = shiftPulang ? parseInt(shiftPulang.split(':')[0], 10) : 17;
-  if (isNaN(defMulaiH)) defMulaiH = 17;
-  mulaiEl.value = pad(defMulaiH) + ':00';
-  var defSelesaiH = (defMulaiH + 1) % 24;
-  selesaiEl.value = pad(defSelesaiH) + ':00';
-
-  function updatePreview() {
-    var m = mulaiEl.value, s = selesaiEl.value;
-    if (!m || !s) {
-      document.getElementById('prev-mulai').textContent   = '--:--';
-      document.getElementById('prev-selesai').textContent = '--:--';
-      document.getElementById('prev-dur').textContent     = '—';
-      return;
-    }
-    document.getElementById('prev-mulai').textContent   = m;
-    document.getElementById('prev-selesai').textContent = s;
-    var diff = toMinutes(s) - toMinutes(m);
-    if (diff < 0) diff += 1440;
-    var dh = Math.floor(diff/60), dm = diff%60;
-    document.getElementById('prev-dur').textContent = diff === 0 ? '—' : (dh?dh+'j ':'')+(dm?dm+'m':'');
-  }
-  mulaiEl.addEventListener('input', updatePreview);
-  selesaiEl.addEventListener('input', updatePreview);
-  updatePreview();
-
-  document.getElementById('ot-form').addEventListener('submit', function(e){
-    if (!mulaiEl.value || !selesaiEl.value) {
-      e.preventDefault();
-      alert('Lengkapi jam mulai dan selesai.');
-      return;
-    }
-    if (mulaiEl.value === selesaiEl.value) {
-      e.preventDefault();
-      alert('Jam mulai dan selesai tidak boleh sama.');
-    }
-  });
-
-  function toggleForm() {
-    var panel = document.getElementById('form-panel');
-    var btn   = document.getElementById('btn-toggle');
-    var isOpen = panel.classList.contains('open');
-    if (isOpen) {
-      panel.classList.remove('open');
-      btn.innerHTML = '<i class="bi bi-plus-lg"></i> Ajukan Lembur';
-    } else {
-      panel.classList.add('open');
-      btn.innerHTML = '<i class="bi bi-x-lg"></i> Tutup';
-    }
-  }
-
-  // Hitung durasi di tabel riwayat
-  document.querySelectorAll('td[data-mulai]').forEach(function(td){
-    var m = td.dataset.mulai.split(':'), s = td.dataset.selesai.split(':');
-    var diff = (parseInt(s[0],10)*60+parseInt(s[1],10)) - (parseInt(m[0],10)*60+parseInt(m[1],10));
-    if (diff < 0) diff += 1440;
-    var dh = Math.floor(diff/60), dm = diff%60;
-    td.textContent = ((dh?dh+'j ':'')+(dm?dm+'m':'')) || '—';
-  });
-</script>
+<script>window.SHIFT_PULANG = "{{ (shift.jam_pulang|string)[:5] if shift else '' }}";</script>
+<script src="{{ url_for('static', filename='js/overtime.js') }}"></script>
 {% endblock %}

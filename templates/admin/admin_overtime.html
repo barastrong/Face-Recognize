@@ -1,4 +1,4 @@
-{% extends "base.html" %}
+﻿{% extends "base.html" %}
 {% block title %}Kelola Lembur · Admin{% endblock %}
 {% block title_short %}<i class="bi bi-hourglass-split"></i> Kelola Lembur{% endblock %}
 {% block content %}
@@ -146,12 +146,5 @@
 
 {% endblock %}
 {% block scripts %}
-<script>
-  function openReview(id, nama, tanggal, jam) {
-    document.getElementById('modal-info').textContent = nama + ' · ' + tanggal + ' · ' + jam;
-    document.getElementById('modal-form').action = '/admin/overtime/' + id + '/update';
-    var modal = new bootstrap.Modal(document.getElementById('modalReview'));
-    modal.show();
-  }
-</script>
+<script src="{{ url_for('static', filename='js/admin_overtime.js') }}"></script>
 {% endblock %}

@@ -1,4 +1,4 @@
-import os, base64, io, json, mimetypes
+import os, base64, io, json, re
 from datetime import date, timedelta, datetime
 from functools import wraps
 import socket
@@ -44,27 +44,6 @@ load_dotenv()
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "dev-secret-ganti-ini")
-
-@app.route('/assets/<path:filename>')
-def serve_asset(filename):
-    safe_root = Path('templates') / 'assets'
-    asset_path = safe_root / filename
-    if not asset_path.exists() or not asset_path.is_file() or safe_root not in asset_path.parents:
-        abort(404)
-    mime_type, _ = mimetypes.guess_type(str(asset_path))
-    return send_file(str(asset_path), mimetype=mime_type or 'application/octet-stream')
-
-
-@app.route('/sound/<path:filename>')
-def serve_sound(filename):
-    """Serve file audio notifikasi (mis. Sound/success.mp4) lewat URL /sound/<file>."""
-    safe_root = Path('Sound')
-    file_path = safe_root / filename
-    if not file_path.exists() or not file_path.is_file() or safe_root not in file_path.resolve().parents:
-        abort(404)
-    mime_type, _ = mimetypes.guess_type(str(file_path))
-    return send_file(str(file_path), mimetype=mime_type or 'application/octet-stream')
-
 
 engine = FaceEngine()
 
@@ -112,6 +91,28 @@ def health():
         "timestamp": datetime.now().isoformat(),
         "checks":    result,
     }), status_code
+
+# ── Shared: izin/sakit upload folder & helper ──────────────────────────────────────
+IZIN_UPLOAD_FOLDER = Path('uploads/izin')
+IZIN_UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
+
+ALLOWED_BUKTI_EXTS = {'.pdf', '.jpg', '.jpeg', '.png'}
+MAX_BUKTI_SIZE = 5 * 1024 * 1024  # 5 MB
+
+def _save_bukti_file(izin_id: int, file) -> str:
+    """Simpan file bukti ke uploads/izin/<izin_id>/ dan kembalikan nama file."""
+    ext = Path(file.filename).suffix.lower()
+    if ext not in ALLOWED_BUKTI_EXTS:
+        raise ValueError(f'Format file tidak didukung: {ext}. Gunakan PDF, JPG, atau PNG.')
+    if file.content_length and file.content_length > MAX_BUKTI_SIZE:
+        raise ValueError('Ukuran file maksimal 5 MB.')
+    folder = IZIN_UPLOAD_FOLDER / str(izin_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    safe_name = (Path(file.filename).stem[:50] + ext).lower()
+    dest = folder / safe_name
+    file.save(str(dest))
+    return safe_name
+
 
 @app.route("/admin/shift-harian")
 @admin_required
@@ -191,7 +192,7 @@ def login():
             cur = conn.cursor()
 
             cur.execute("""
-                UPDATE "user"
+                UPDATE `user`
                 SET
                     is_login = %s,
                     address = %s
@@ -224,7 +225,7 @@ def logout():
         cur = conn.cursor()
 
         cur.execute(""" 
-                UPDATE "user" 
+                UPDATE `user` 
                 SET 
                     is_login = %s,
                     address = %s
@@ -318,7 +319,6 @@ def riwayat_absensi():
         # nip di session bisa berupa karyawan_id (integer string) atau NIP string
         # cari karyawan_id dari DB berdasarkan NIP
         from face_engine import get_db_connection
-        import psycopg2.extras
         try:
             conn = get_db_connection()
             cur  = conn.cursor()
@@ -466,7 +466,7 @@ def admin_edit_karyawan(karyawan_id):
 def admin_hapus_karyawan(karyawan_id):
     conn = get_db_connection()
     cur = conn.cursor()
-    cur.execute("SELECT id, nip, nama, divisi FROM karyawan WHERE id = %s", (karyawan_id,))
+    cur.execute("SELECT k.id, k.nip, k.nama, d.nama FROM karyawan k LEFT JOIN divisi d ON k.divisi_id = d.id WHERE k.id = %s", (karyawan_id,))
     row = cur.fetchone()
     cur.close()
     conn.close()
@@ -1162,6 +1162,152 @@ def admin_hapus_izin_sakit(izin_id):
     return redirect(url_for('admin_izin_sakit'))
 
 
+@app.route('/admin/izin-sakit/bukti/<int:izin_id>')
+@admin_required
+def admin_izin_sakit_bukti(izin_id):
+    """Download file bukti izin/sakit (admin)."""
+    conn = get_db_connection()
+    cur  = conn.cursor()
+    cur.execute('SELECT bukti_file FROM izin_sakit WHERE id = %s', (izin_id,))
+    row = cur.fetchone()
+    cur.close(); conn.close()
+    if not row or not row[0]:
+        abort(404)
+    path = IZIN_UPLOAD_FOLDER / str(izin_id) / row[0]
+    if not path.exists() or not path.is_file():
+        abort(404)
+    return send_file(str(path), as_attachment=True, download_name=row[0])
+
+
+@app.route('/surat-izin')
+@login_required
+def surat_izin():
+    karyawan_id, nip, nama = _get_karyawan_id_from_session()
+    if not karyawan_id:
+        flash('NIP belum terdaftar. Hubungi admin.', 'danger')
+        return redirect(url_for('login'))
+    riwayat = get_izin_sakit_list(karyawan_id=karyawan_id)
+    return render_template('surat_izin.html',
+        riwayat=riwayat, today=date.today().isoformat())
+
+
+@app.route('/surat-izin/ajukan', methods=['POST'])
+@login_required
+def surat_izin_ajukan():
+    karyawan_id, nip, nama = _get_karyawan_id_from_session()
+    if not karyawan_id:
+        flash('NIP belum terdaftar. Hubungi admin.', 'danger')
+        return redirect(url_for('login'))
+    tanggal     = request.form.get('tanggal', '').strip()
+    jenis       = request.form.get('jenis', 'Izin').strip()
+    keterangan  = request.form.get('keterangan', '').strip()
+    if not tanggal:
+        flash('Tanggal wajib diisi.', 'danger')
+        return redirect(url_for('surat_izin'))
+    # simpan izin dulu untuk dapat ID, lalu upload buktinya
+    r = tambah_izin_sakit(karyawan_id, tanggal, jenis, keterangan)
+    if not r['success']:
+        flash(r['msg'], 'danger')
+        return redirect(url_for('surat_izin'))
+    new_id = r.get('id')
+    if not new_id:
+        flash('Gagal mendapatkan ID pengajuan.', 'danger')
+        return redirect(url_for('surat_izin'))
+
+    bukti = request.files.get('bukti')
+    if bukti and bukti.filename:
+        try:
+            filename = _save_bukti_file(new_id, bukti)
+            # update record dengan nama file
+            conn2 = get_db_connection()
+            cur2  = conn2.cursor()
+            cur2.execute('UPDATE izin_sakit SET bukti_file=%s WHERE id=%s', (filename, new_id))
+            conn2.commit(); cur2.close(); conn2.close()
+        except ValueError as e:
+            flash(str(e), 'danger')
+            return redirect(url_for('surat_izin'))
+
+    flash('Pengajuan izin/sakit berhasil diteruskan.', 'success')
+    return redirect(url_for('surat_izin'))
+
+
+@app.route('/surat-izin/edit/<int:izin_id>', methods=['POST'])
+@login_required
+def surat_izin_edit(izin_id):
+    karyawan_id, nip, nama = _get_karyawan_id_from_session()
+    if not karyawan_id:
+        flash('NIP belum terdaftar. Hubungi admin.', 'danger')
+        return redirect(url_for('login'))
+    # hanya pemilik yang bisa edit
+    riwayat = get_izin_sakit_list(karyawan_id=karyawan_id)
+    row = next((r for r in riwayat if r['id'] == izin_id), None)
+    if not row:
+        flash('Data tidak ditemukan atau tidak memiliki akses.', 'danger')
+        return redirect(url_for('surat_izin'))
+    tanggal     = request.form.get('tanggal', '').strip()
+    jenis       = request.form.get('jenis', 'Izin').strip()
+    keterangan  = request.form.get('keterangan', '').strip()
+    if not tanggal:
+        flash('Tanggal wajib diisi.', 'danger')
+        return redirect(url_for('surat_izin'))
+    bukti = request.files.get('bukti')
+    bukti_file = None
+    if bukti and bukti.filename:
+        try:
+            bukti_file = _save_bukti_file(izin_id, bukti)
+        except ValueError as e:
+            flash(str(e), 'danger')
+            return redirect(url_for('surat_izin'))
+
+    r = edit_izin_sakit(izin_id, tanggal, jenis, keterangan, bukti_file)
+    flash(r['msg'], 'success' if r['success'] else 'danger')
+    return redirect(url_for('surat_izin'))
+
+
+@app.route('/surat-izin/hapus/<int:izin_id>', methods=['POST'])
+@login_required
+def surat_izin_hapus(izin_id):
+    karyawan_id, nip, nama = _get_karyawan_id_from_session()
+    if not karyawan_id:
+        flash('NIP belum terdaftar. Hubungi admin.', 'danger')
+        return redirect(url_for('login'))
+    # hanya pemilik yang bisa hapus
+    riwayat = get_izin_sakit_list(karyawan_id=karyawan_id)
+    row = next((r for r in riwayat if r['id'] == izin_id), None)
+    if not row:
+        flash('Data tidak ditemukan atau tidak memiliki akses.', 'danger')
+        return redirect(url_for('surat_izin'))
+    # hapus file fisik jika ada
+    folder = IZIN_UPLOAD_FOLDER / str(izin_id)
+    if folder.exists():
+        for f in folder.iterdir():
+            try: f.unlink()
+            except Exception: pass
+        try: folder.rmdir()
+        except Exception: pass
+    r = hapus_izin_sakit(izin_id)
+    flash(r['msg'], 'success' if r['success'] else 'danger')
+    return redirect(url_for('surat_izin'))
+
+
+@app.route('/surat-izin/bukti/<int:izin_id>')
+@login_required
+def serve_izin_bukti(izin_id):
+    """Serve file bukti izin/sakit untuk download."""
+    karyawan_id, nip, nama = _get_karyawan_id_from_session()
+    if not karyawan_id:
+        abort(403)
+    riwayat = get_izin_sakit_list(karyawan_id=karyawan_id)
+    row = next((r for r in riwayat if r['id'] == izin_id), None)
+    bukti = row.get('bukti_file') if row else None
+    if not bukti:
+        abort(404)
+    path = IZIN_UPLOAD_FOLDER / str(izin_id) / bukti
+    if not path.exists() or not path.is_file():
+        abort(404)
+    return send_file(str(path), as_attachment=True, download_name=bukti)
+
+
 # ── Admin Divisi ─────────────────────────────────────────────────────────
 @app.route('/admin/divisi')
 @admin_required
@@ -1394,6 +1540,48 @@ def admin_hapus_anggota_grup_shift(anggota_id):
     r = hapus_anggota_grup_shift(anggota_id)
     flash(r['msg'], 'success' if r['success'] else 'danger')
     return redirect(url_for('admin_grup_shift'))
+
+
+# ── Jinja filter: format lokasi koordinat mentah jadi teks terbaca ──────────
+_LOC_COORD_RE = re.compile(r'^-?\d+\.?\d*\s*,\s*-?\d+\.?\d*$')
+
+def _format_location(loc: str) -> str:
+    """Jika location berupa koordinat mentah ATAU hasil format parsial\n    (mis. \"-7.23136, 112.76195\" atau \"(Lintang -7.31268, Bujur 112.70607)\"),\n    ubah jadi label terbaca. Dipanggil saat render, jadi data lama di DB tetap\n    tampil rapi tanpa perlu migrasi."""
+    if not loc:
+        return ""
+    s = loc.strip()
+
+    # Kasus 1: sudah berupa (Lintang ..., Bujur ...) — ekstrak angka saja
+    m = re.match(r'^\\(Lintang\s+(-?\d+\.?\d*)\s*,\s*Bujur\s+(-?\d+\.?\d*)\\)$', s)
+    if m:
+        lat = float(m.group(1)); lon = float(m.group(2))
+        def _fmt(v):
+            v = abs(v)
+            if v == int(v):
+                return str(int(v))
+            return f"{v:.5f}".rstrip("0").rstrip(".")
+        return f"({_fmt(lat)} LS, {_fmt(lon)} BT)"
+
+    # Kasus 2: koordinat mentah "-7.23136, 112.76195"
+    if not _LOC_COORD_RE.match(s):
+        return loc
+    parts = [p.strip() for p in s.split(",")]
+    if len(parts) != 2:
+        return loc
+    try:
+        lat = float(parts[0]); lon = float(parts[1])
+    except (ValueError, TypeError):
+        return loc
+    def _fmt(v):
+        v = abs(v)
+        if v == int(v):
+            return str(int(v))
+        return f"{v:.5f}".rstrip("0").rstrip(".")
+    lat_d = "Lintang " + _fmt(lat)
+    lon_d = "Bujur " + _fmt(lon)
+    return f"({lat_d}, {lon_d})"
+
+app.jinja_env.filters["format_location"] = _format_location
 
 
 if __name__ == "__main__":
