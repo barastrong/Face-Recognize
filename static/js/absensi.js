@@ -3,7 +3,8 @@
   let uploadedDataUrl = null, stream = null, currentFacing = "user";
   const LOC_READY = new Promise(res => { function _set(v) { if (v !== null) { currentLocation = v; res(v); } } Object.defineProperty(window, '_setLocReady', { get() { return _set; } }); });
   let currentLocation = null;
-  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const isMobile = /Android|iPhone|iPad|iPod|CrOS/i.test(navigator.userAgent) ||
+                   (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const HARI  = ["Minggu","Senin","Selasa","Rabu","Kamis","Jumat","Sabtu"];
   const BULAN = ["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus","September","Oktober","November","Desember"];
 
@@ -132,12 +133,24 @@
   startLocation();
 
   /* Camera */
+  let previewMirrored = false;
+  function applyMirror() {
+    document.getElementById("video").style.transform = previewMirrored ? "scaleX(-1)" : "";
+  }
+  function toggleMirror() { previewMirrored = !previewMirrored; applyMirror(); }
+
   async function startCamera(facing) {
     if (stream) stream.getTracks().forEach(t => t.stop());
     try {
       stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width:{ideal:1280}, height:{ideal:720} } });
       const vid = document.getElementById("video");
       vid.srcObject = stream; try { await vid.play(); } catch(_){}
+      /* Preview kamera depan hampir selalu tampil mirror (browser/HP maupun
+         webcam desktop), sedangkan frame yang di-capture (ctx.drawImage)
+         TIDAK mirror. Default: flip preview agar sesuai foto hasil scan.
+         Tombol Mirror bisa menimpa manual. */
+      previewMirrored = facing === "user";
+      applyMirror();
       currentFacing = facing;
       document.getElementById("cam-label").textContent = facing === "user" ? "Kamera depan aktif" : "Kamera belakang aktif";
       if (isMobile) document.getElementById("btn-switch").style.display = "inline-flex";

@@ -3,7 +3,7 @@
 {% block title_short %}<i class="bi bi-clock me-1"></i> Absensi Karyawan{% endblock %}
 
 {% block content %}
-<link rel="stylesheet" href="{{ url_for('static', filename='css/absensi.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/absensi.css', v='6') }}">
 
 <div class="page-header">
   <div>
@@ -44,6 +44,9 @@
       <span class="cam-label-txt" id="cam-label">Menginisialisasi kamera…</span>
       <button class="btn-switch" id="btn-switch" onclick="switchCamera()">
         <i class="bi bi-arrow-repeat"></i> Balik Kamera
+      </button>
+      <button class="btn-switch" id="btn-mirror" onclick="toggleMirror()" title="Balik tampilan kamera (mirror)">
+        <i class="bi bi-arrow-left-right"></i> Mirror
       </button>
     </div>
 
@@ -137,27 +140,7 @@
       <button class="absen-popup-close" onclick="closePopup()">Tutup</button>
     </div>
   </div>
-
-<div class="card p-3">
-  <div class="card-header-custom">
-    <span class="card-title-text"><i class="bi bi-list-check"></i> Absensi Hari Ini</span>
-  </div>
-
-  <!-- ── Shift Hari Ini ── -->
-  <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:18px;max-height:180px;overflow-y:auto;">
-    {% for s in shift_harian %}
-    <div style="display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:9px;background:rgba(255,255,255,.03);border:1px solid var(--border);">
-      <span class="status-badge badge-masuk" style="flex-shrink:0;">{{ s.nama_shift }}</span>
-      <span class="absen-nama" style="flex:1;">{{ s.nama }}</span>
-      <span class="absen-waktu">{{ s.jam_masuk }}–{{ s.jam_pulang }}</span>
-    </div>
-    {% else %}
-    <div style="text-align:center;color:var(--muted);padding:14px 0;font-size:.8rem;">
-      Belum ada shift diset untuk hari ini
-    </div>
-    {% endfor %}
-  </div>
 {% endblock %}
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/absensi.js') }}"></script>
+<script src="{{ url_for('static', filename='js/absensi.js', v='5') }}"></script>
 {% endblock %}

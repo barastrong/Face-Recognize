@@ -1594,4 +1594,5 @@ if __name__ == "__main__":
     print("  Login: admin@local / admin123")
     print("=" * 55)
     app.run(host="0.0.0.0", port=5000,
-            debug=os.getenv("FLASK_ENV") == "development")
+            debug=os.getenv("FLASK_ENV") == "development",
+            use_reloader=False)
