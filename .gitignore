@@ -9,9 +9,9 @@ __pycache__/
 *.pyc
 
 # ── Data lokal (jangan masuk GitHub) ─────────────────────────
-logs/
-uploads/
-registered_faces/
+data/logs/
+data/uploads/
+data/registered_faces/
 *.pkl
 *.onnx
 
@@ -23,13 +23,4 @@ desktop.ini
 
 # ── Script & catatan lokal ───────────────────────────────────
 agents.md
-readme.md
-adress.py
-location.py
-get.py
-update.py
-delete.py
-debug_db.py
-debug_login.py
-table.py
-migrate_bukti_file.py
+scripts/

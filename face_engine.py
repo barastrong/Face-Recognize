@@ -20,8 +20,8 @@ except ImportError:
     INSIGHTFACE_AVAILABLE = False
 
 # ── Konstanta ─────────────────────────────────────────────────────────────────
-EMBEDDINGS_PATH   = Path("registered_faces/embeddings.pkl")
-FACES_DIR         = Path("registered_faces")
+EMBEDDINGS_PATH   = Path("data/registered_faces/embeddings.pkl")
+FACES_DIR         = Path("data/registered_faces")
 SIMILARITY_THRESH = float(os.getenv("SIMILARITY_THRESH", "0.40"))
 DET_SIZE          = (640, 640)
 
@@ -60,7 +60,7 @@ def get_db_connection():
 
 def _append_audit_log(event_type: str, payload: dict):
     try:
-        log_dir = Path("logs")
+        log_dir = Path("data/logs")
         log_dir.mkdir(parents=True, exist_ok=True)
         log_path = log_dir / "system.log"
         entry = {

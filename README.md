@@ -1,0 +1,78 @@
+# Sistem Absensi Face Recognition
+
+Aplikasi absensi karyawan berbasis wajah menggunakan **Flask + InsightFace (ArcFace) + MySQL**.
+
+## Struktur Folder
+
+```
+FaceRecognize/
+├── app.py                     # Entry point Flask (routing, auth, halaman)
+├── face_engine.py             # Core ML: deteksi, embedding, registrasi, absensi
+├── slip_gaji.py               # Generator slip gaji (LibreOffice headless)
+├── slip_gaji_template.docx    # Template slip gaji
+├── requirements.txt
+├── .env                       # Konfigurasi lokal (tidak di-commit)
+├── migrations/                # File SQL migrasi manual
+├── static/
+│   ├── assets/                # Logo & gambar
+│   ├── css/                   # Stylesheet per halaman
+│   ├── js/                    # Script per halaman
+│   └── sound/                 # Efek suara absensi
+├── templates/                 # Template Jinja2
+│   └── admin/                 # Halaman admin
+├── scripts/                   # Script utilitas lokal (tidak di-commit)
+│   ├── table.py               # Inisialisasi tabel MySQL
+│   ├── get.py / update.py / delete.py
+│   └── debug_db.py, debug_login.py, dll.
+└── data/                      # Data runtime (tidak di-commit)
+    ├── logs/                  # system.log, absensi.log
+    ├── uploads/izin/          # Bukti surat izin/sakit
+    └── registered_faces/      # Foto referensi + embeddings.pkl
+```
+
+## Cara Menjalankan
+
+1. Buat virtual environment & install dependency:
+   ```bash
+   python -m venv .venv
+   .venv\Scripts\activate        # Windows
+   pip install -r requirements.txt
+   ```
+2. Salin `.env` berisi konfigurasi MySQL & Flask (lihat tabel di bawah).
+3. Inisialisasi database (sekali saja):
+   ```bash
+   python scripts/table.py
+   ```
+4. Jalankan aplikasi:
+   ```bash
+   python app.py
+   ```
+   Buka `http://localhost:5000` — login default admin: `admin@local` / `admin123`.
+
+> InsightFace otomatis mengunduh model `buffalo_l` (~300 MB) saat pertama kali dipakai.
+
+## Fitur
+
+| Halaman | Fungsi |
+|---|---|
+| Absensi | Absen masuk/pulang via kamera (HP/laptop) atau upload foto, dengan validasi lokasi |
+| Dashboard | Ringkasan kehadiran, grafik, log aktivitas |
+| Data Karyawan | Daftar, registrasi wajah (multi-foto), hapus karyawan |
+| Shift & Grup Shift | Atur shift, shift harian, lembur, home early |
+| Laporan | Laporan kehadiran, laporan gaji, export, potongan, bonus |
+| Izin / Sakit | Pengajuan & persetujuan dengan bukti upload |
+| Users | Manajemen akun admin/karyawan |
+
+## Konfigurasi `.env`
+
+| Variabel | Keterangan |
+|---|---|
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Koneksi MySQL |
+| `SECRET_KEY` | Secret key Flask |
+| `FLASK_ENV` | `development` untuk mode debug |
+| `SIMILARITY_THRESH` | Ambang cosine similarity (default `0.40`) |
+
+## Cara Kerja ML
+
+1. Foto karyawan → InsightFace (RetinaFace) deteksi wajah → ArcFace ekstrak embedding 512-d → disimpan di `data/registered_faces/embeddings.pkl` beserta folder foto per karyawan.
+2. Saat absensi: frame kamera → embedding baru → cosine similarity vs semua embedding terdaftar → skor ≥ `SIMILARITY_THRESH` = dikenali → catat absensi.

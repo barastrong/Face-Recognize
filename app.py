@@ -93,7 +93,7 @@ def health():
     }), status_code
 
 # ── Shared: izin/sakit upload folder & helper ──────────────────────────────────────
-IZIN_UPLOAD_FOLDER = Path('uploads/izin')
+IZIN_UPLOAD_FOLDER = Path('data/uploads/izin')
 IZIN_UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_BUKTI_EXTS = {'.pdf', '.jpg', '.jpeg', '.png'}
@@ -343,7 +343,7 @@ def serve_face_photo(karyawan_id, filename):
     """Serve foto referensi wajah karyawan: /registered_faces/{id}/{file}"""
     from pathlib import Path
     safe = Path(filename).name  # cegah path traversal
-    path = Path("registered_faces") / str(karyawan_id) / safe
+    path = Path("data/registered_faces") / str(karyawan_id) / safe
     if not path.exists() or not path.suffix.lower() in (".jpg", ".jpeg", ".png"):
         abort(404)
     return send_file(path, mimetype="image/jpeg")
@@ -354,7 +354,7 @@ def serve_face_photo(karyawan_id, filename):
 def api_karyawan_photos(karyawan_id):
     """Return list URL foto untuk karyawan tertentu."""
     from pathlib import Path
-    folder = Path("registered_faces") / str(karyawan_id)
+    folder = Path("data/registered_faces") / str(karyawan_id)
     if not folder.exists():
         return jsonify([])
     urls = [
@@ -558,7 +558,7 @@ def admin_slip_gaji_pdf(karyawan_id):
 @admin_required
 def admin_logs():
     from pathlib import Path
-    log_path = Path("logs") / "system.log"
+    log_path = Path("data/logs") / "system.log"
     entries = []
     if log_path.exists():
         try:
@@ -691,7 +691,7 @@ def admin_export():
 @admin_required
 def admin_download_logs():
     from pathlib import Path
-    log_path = Path("logs") / "system.log"
+    log_path = Path("data/logs") / "system.log"
     if not log_path.exists():
         flash("File log belum tersedia.", "danger")
         return redirect(url_for("admin_laporan"))
