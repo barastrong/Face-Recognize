@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}Preview Import Karyawan · Face ID{% endblock %}
+{% block title_short %}<i class="bi bi-upload me-1"></i> Preview Import{% endblock %}
+{% block content %}
+{% set n_ok = rows | selectattr('status', 'equalto', 'ok') | list | length %}
+{% set n_skip = rows | selectattr('status', 'equalto', 'skip') | list | length %}
+{% set n_err = rows | selectattr('status', 'equalto', 'error') | list | length %}
+
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-upload" style="color:var(--accent);"></i> Preview Import Karyawan</h1>
+    <div class="page-sub">{{ rows | length }} baris · {{ n_ok }} siap ditambah · {{ n_skip }} dilewati · {{ n_err }} error</div>
+  </div>
+</div>
+
+<div class="card p-3">
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>No</th>
+          <th>Baris</th>
+          <th>Nama</th>
+          <th>NIP</th>
+          <th>Divisi</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="td-muted">{{ loop.index }}</td>
+          <td class="td-muted">{{ r.line_no }}</td>
+          <td><strong>{{ r.nama or '–' }}</strong></td>
+          <td class="td-muted">{{ r.nip or '–' }}</td>
+          <td class="td-muted">{{ r.divisi or '–' }}</td>
+          <td>
+            {% if r.status == 'ok' %}
+              <span class="status-badge bg-green-soft" style="border:1px solid rgba(34,197,94,.25);">{{ r.msg }}</span>
+            {% elif r.status == 'skip' %}
+              <span class="status-badge" style="background:rgba(245,158,11,.12);color:var(--amber);border:1px solid rgba(245,158,11,.25);">{{ r.msg }}</span>
+            {% else %}
+              <span class="status-badge" style="background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25);">{{ r.msg }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="6" style="text-align:center;color:var(--muted);padding:36px;">Tidak ada baris data di CSV.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<form method="POST" action="{{ url_for('admin_import_karyawan_confirm') }}" class="d-flex gap-2 mt-3 flex-wrap">
+  <input type="hidden" name="csv_text" value="{{ csv_text }}">
+  <button type="submit" class="btn-accent" {% if not n_ok %}disabled{% endif %}>
+    <i class="bi bi-check2-circle"></i> Konfirmasi Import ({{ n_ok }})
+  </button>
+  <a href="{{ url_for('admin_karyawan') }}" class="btn-ghost text-decoration-none">Batal</a>
+</form>
+{% endblock %}

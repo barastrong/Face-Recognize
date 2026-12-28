@@ -24,6 +24,11 @@ EMBEDDINGS_PATH   = Path("data/registered_faces/embeddings.pkl")
 FACES_DIR         = Path("data/registered_faces")
 SIMILARITY_THRESH = float(os.getenv("SIMILARITY_THRESH", "0.40"))
 DET_SIZE          = (640, 640)
+# ponytail: ambang kualitas frame heuristik; kalibrasi ulang bila kamera lapangan beda
+QUALITY_MIN_DIM        = 160
+QUALITY_MIN_BRIGHTNESS = 50
+QUALITY_MAX_BRIGHTNESS = 220
+QUALITY_MIN_SHARPNESS  = 60
 
 
 def haversine_m(lat1, lon1, lat2, lon2):
@@ -43,6 +48,35 @@ def get_geofence_config():
     except ValueError:
         return None
     return (lat, lon, radius) if radius > 0 else None
+
+
+def assess_face_quality(img_bgr) -> dict:
+    """Heuristik kualitas frame: resolusi, pencahayaan, ketajaman (Laplacian variance)."""
+    issues = []
+    h, w = img_bgr.shape[:2]
+    if min(h, w) < QUALITY_MIN_DIM:
+        issues.append(f"Resolusi foto terlalu kecil ({w}x{h}, minimal {QUALITY_MIN_DIM}px)")
+    gray = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2GRAY)
+    brightness = float(gray.mean())
+    if brightness < QUALITY_MIN_BRIGHTNESS:
+        issues.append("Pencahayaan terlalu gelap")
+    elif brightness > QUALITY_MAX_BRIGHTNESS:
+        issues.append("Pencahayaan terlalu terang")
+    sharpness = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+    if sharpness < QUALITY_MIN_SHARPNESS:
+        issues.append("Gambar buram, tahan kamera lebih stabil")
+    return {
+        "ok": not issues,
+        "score": max(0, 100 - 30 * len(issues)),
+        "brightness": round(brightness, 1),
+        "sharpness": round(sharpness, 1),
+        "issues": issues,
+    }
+
+
+def frame_signature(img_bgr):
+    """Signature 64x64 grayscale float32 untuk deteksi frame statis (liveness)."""
+    return cv2.cvtColor(cv2.resize(img_bgr, (64, 64)), cv2.COLOR_BGR2GRAY).astype(np.float32)
 
 # MySQL — satu-satunya sumber data (user, karyawan, absensi)
 DB_HOST     = os.getenv("DB_HOST")
@@ -178,7 +212,8 @@ def get_user_by_email(email: str):
         conn = get_db_connection()
         cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute(
-            'SELECT id, nip, username, email, password, role, is_login, address FROM `user` WHERE email = %s',
+            'SELECT id, nip, username, email, password, role, is_login, address, session_version '
+            'FROM `user` WHERE email = %s',
             (email,)
         )
         row = cur.fetchone()
@@ -194,7 +229,8 @@ def get_user_by_id(user_id: int):
         conn = get_db_connection()
         cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute(
-            'SELECT id, nip, username, email, password, role, is_login, address FROM `user` WHERE id = %s',
+            'SELECT id, nip, username, email, password, role, is_login, address, session_version '
+            'FROM `user` WHERE id = %s',
             (user_id,)
         )
         row = cur.fetchone()
@@ -202,6 +238,19 @@ def get_user_by_id(user_id: int):
         return dict(row) if row else None
     except Exception as e:
         print(f"[ERROR] get_user_by_id: {e}")
+        return None
+
+
+def get_session_version(user_id: int):
+    try:
+        conn = get_db_connection()
+        cur = conn.cursor()
+        cur.execute('SELECT session_version FROM `user` WHERE id = %s', (user_id,))
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        return row[0] if row else None
+    except Exception as e:
+        print(f"[ERROR] get_session_version: {e}")
         return None
 
 
@@ -1210,7 +1259,7 @@ def get_absensi_karyawan(karyawan_id: int, limit: int = 30) -> list:
         conn = get_db_connection()
         cur  = conn.cursor(pymysql.cursors.DictCursor)
         cur.execute('''
-            SELECT a.tanggal, a.check_in, a.check_out, a.location,
+            SELECT a.id AS absensi_id, a.tanggal, a.check_in, a.check_out, a.location,
                    k.nip, sm.nama_shift, sm.jam_masuk, sm.jam_pulang,
                    sm.toleransi_menit, sm.melewati_tengah_malam
             FROM absensi a
@@ -1249,6 +1298,7 @@ def get_absensi_karyawan(karyawan_id: int, limit: int = 30) -> list:
             else:
                 status_absen = 'Selesai'
             result.append({
+                'absensi_id': r['absensi_id'],
                 'tanggal':    r['tanggal'].strftime('%Y-%m-%d'),
                 'check_in':   ci.strftime('%H:%M') if ci else '-',
                 'check_in_ts': int(ci.timestamp()) if ci else None,
@@ -1312,12 +1362,18 @@ def get_overtime_requests(karyawan_id: int = None) -> list:
 def update_overtime_status(req_id: int, status: str, catatan: str = '') -> dict:
     try:
         conn = get_db_connection()
-        cur  = conn.cursor()
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
+        cur.execute('SELECT nip, tanggal FROM overtime_request WHERE id = %s', (req_id,))
+        req = cur.fetchone()
         cur.execute(
             'UPDATE overtime_request SET status = %s, catatan_admin = %s WHERE id = %s',
             (status, catatan, req_id)
         )
         conn.commit(); cur.close(); conn.close()
+        if req:
+            tgl = req['tanggal'].strftime('%Y-%m-%d') if req['tanggal'] else '-'
+            pesan = f"Pengajuan lembur tanggal {tgl}: {status}." + (f" Catatan: {catatan}" if catatan else '')
+            buat_notifikasi_nip(req['nip'], 'Status Lembur', pesan, '/overtime')
         return {'success': True, 'msg': f'Status diubah ke {status}'}
     except Exception as e:
         return {'success': False, 'msg': str(e)}
@@ -1367,12 +1423,18 @@ def get_home_early_requests(karyawan_id: int = None) -> list:
 def update_home_early_status(req_id: int, status: str, catatan: str = '') -> dict:
     try:
         conn = get_db_connection()
-        cur  = conn.cursor()
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
+        cur.execute('SELECT nip, tanggal FROM home_early_request WHERE id = %s', (req_id,))
+        req = cur.fetchone()
         cur.execute(
             'UPDATE home_early_request SET status = %s, catatan_admin = %s WHERE id = %s',
             (status, catatan, req_id)
         )
         conn.commit(); cur.close(); conn.close()
+        if req:
+            tgl = req['tanggal'].strftime('%Y-%m-%d') if req['tanggal'] else '-'
+            pesan = f"Pengajuan pulang awal tanggal {tgl}: {status}." + (f" Catatan: {catatan}" if catatan else '')
+            buat_notifikasi_nip(req['nip'], 'Status Pulang Awal', pesan, '/home-early')
         return {'success': True, 'msg': f'Status diubah ke {status}'}
     except Exception as e:
         return {'success': False, 'msg': str(e)}
@@ -1428,6 +1490,78 @@ def hapus_divisi(divisi_id: int) -> dict:
         cur.execute('DELETE FROM divisi WHERE id=%s', (divisi_id,))
         conn.commit(); cur.close(); conn.close()
         return {'success': True, 'msg': 'Divisi berhasil dihapus'}
+    except Exception as e:
+        return {'success': False, 'msg': str(e)}
+
+
+# ── LOKASI KANTOR (multi-geofence) ────────────────────────────────────────────
+
+def get_lokasi_list(only_active: bool = False):
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
+        sql = 'SELECT * FROM lokasi_kantor'
+        if only_active:
+            sql += ' WHERE aktif = 1'
+        sql += ' ORDER BY nama'
+        cur.execute(sql)
+        rows = [dict(r) for r in cur.fetchall()]
+        cur.close(); conn.close()
+        return rows
+    except Exception as e:
+        print(f'[ERROR] get_lokasi_list: {e}')
+        return []
+
+
+def get_nearest_lokasi(lat, lon, lokasi_list=None):
+    """Lokasi aktif terdekat dari (lat, lon) beserta distance_m, atau None."""
+    rows = lokasi_list if lokasi_list is not None else get_lokasi_list(only_active=True)
+    best = None
+    for r in rows:
+        try:
+            d = haversine_m(float(lat), float(lon), float(r['lat']), float(r['lon']))
+        except (TypeError, ValueError):
+            continue
+        if best is None or d < best['distance_m']:
+            best = dict(r, distance_m=d)
+    return best
+
+
+def tambah_lokasi(nama: str, lat: float, lon: float, radius_m: int = 100, aktif: bool = True) -> dict:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            'INSERT INTO lokasi_kantor (nama, lat, lon, radius_m, aktif) VALUES (%s, %s, %s, %s, %s)',
+            (nama, lat, lon, radius_m, 1 if aktif else 0)
+        )
+        conn.commit(); cur.close(); conn.close()
+        return {'success': True, 'msg': f"Lokasi '{nama}' berhasil ditambahkan"}
+    except Exception as e:
+        return {'success': False, 'msg': str(e)}
+
+
+def edit_lokasi(lokasi_id: int, nama: str, lat: float, lon: float, radius_m: int = 100, aktif: bool = True) -> dict:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            'UPDATE lokasi_kantor SET nama=%s, lat=%s, lon=%s, radius_m=%s, aktif=%s WHERE id=%s',
+            (nama, lat, lon, radius_m, 1 if aktif else 0, lokasi_id)
+        )
+        conn.commit(); cur.close(); conn.close()
+        return {'success': True, 'msg': f"Lokasi '{nama}' berhasil diupdate"}
+    except Exception as e:
+        return {'success': False, 'msg': str(e)}
+
+
+def hapus_lokasi(lokasi_id: int) -> dict:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute('DELETE FROM lokasi_kantor WHERE id=%s', (lokasi_id,))
+        conn.commit(); cur.close(); conn.close()
+        return {'success': True, 'msg': 'Lokasi berhasil dihapus'}
     except Exception as e:
         return {'success': False, 'msg': str(e)}
 
@@ -1853,9 +1987,18 @@ def tambah_izin_sakit(karyawan_id: int, tanggal: str, jenis: str, keterangan: st
             'INSERT INTO izin_sakit (karyawan_id, tanggal, jenis, keterangan, bukti_file) VALUES (%s, %s, %s, %s, %s)',
             (karyawan_id, tanggal, jenis, keterangan or None, bukti_file)
         )
-    
         new_id = cur.lastrowid
+        cur.execute('SELECT nip FROM karyawan WHERE id = %s', (karyawan_id,))
+        row = cur.fetchone()
+        if (jenis or '').strip().lower() == 'izin':
+            cur.execute('''
+                INSERT INTO saldo_cuti (karyawan_id, jatah_cuti, terpakai) VALUES (%s, 12, 1)
+                ON DUPLICATE KEY UPDATE terpakai = terpakai + 1
+            ''', (karyawan_id,))
         conn.commit(); cur.close(); conn.close()
+        if row and row[0]:
+            pesan = f"{jenis.capitalize()} tanggal {tanggal} telah dicatat." + (f" Keterangan: {keterangan}" if keterangan else '')
+            buat_notifikasi_nip(row[0], 'Izin / Sakit Dicatat', pesan, '/surat-izin')
         return {'success': True, 'msg': 'Data izin/sakit berhasil ditambahkan', 'id': new_id}
     except Exception as e:
         return {'success': False, 'msg': str(e)}
@@ -1878,12 +2021,180 @@ def edit_izin_sakit(izin_id: int, tanggal: str, jenis: str, keterangan: str = ''
 def hapus_izin_sakit(izin_id: int) -> dict:
     try:
         conn = get_db_connection()
-        cur  = conn.cursor()
+        cur = conn.cursor()
+        cur.execute('SELECT karyawan_id, jenis FROM izin_sakit WHERE id=%s', (izin_id,))
+        row = cur.fetchone()
         cur.execute('DELETE FROM izin_sakit WHERE id=%s', (izin_id,))
+        if row and (row[1] or '').strip().lower() == 'izin':
+            cur.execute('UPDATE saldo_cuti SET terpakai = GREATEST(terpakai - 1, 0) WHERE karyawan_id=%s', (row[0],))
         conn.commit(); cur.close(); conn.close()
         return {'success': True, 'msg': 'Data izin/sakit berhasil dihapus'}
     except Exception as e:
         return {'success': False, 'msg': str(e)}
+
+
+def get_saldo_cuti_list() -> list:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
+        cur.execute('''
+            SELECT k.id AS karyawan_id, k.nip, k.nama, d.nama AS divisi,
+                   COALESCE(s.jatah_cuti, 12) AS jatah_cuti,
+                   COALESCE(s.terpakai, 0) AS terpakai
+            FROM karyawan k
+            LEFT JOIN divisi d ON d.id = k.divisi_id
+            LEFT JOIN saldo_cuti s ON s.karyawan_id = k.id
+            ORDER BY k.nama
+        ''')
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+        return [{
+            'karyawan_id': r['karyawan_id'],
+            'nip': r['nip'] or '-',
+            'nama': r['nama'],
+            'divisi': r['divisi'] or '-',
+            'jatah_cuti': int(r['jatah_cuti']),
+            'terpakai': int(r['terpakai']),
+            'sisa': int(r['jatah_cuti']) - int(r['terpakai']),
+        } for r in rows]
+    except Exception as e:
+        print(f'[ERROR] get_saldo_cuti_list: {e}')
+        return []
+
+
+def set_saldo_cuti(karyawan_id: int, jatah_cuti: int, terpakai: int) -> dict:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute('''
+            INSERT INTO saldo_cuti (karyawan_id, jatah_cuti, terpakai) VALUES (%s, %s, %s)
+            ON DUPLICATE KEY UPDATE jatah_cuti = VALUES(jatah_cuti), terpakai = VALUES(terpakai)
+        ''', (karyawan_id, jatah_cuti, terpakai))
+        conn.commit(); cur.close(); conn.close()
+        return {'success': True, 'msg': 'Saldo cuti berhasil disimpan'}
+    except Exception as e:
+        return {'success': False, 'msg': str(e)}
+
+
+# ── NOTIFIKASI IN-APP ────────────────────────────────────────────────────────
+
+def buat_notifikasi(user_id: int, judul: str, pesan: str = '', link: str = None):
+    if not user_id:
+        return
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute(
+            'INSERT INTO notifikasi (user_id, judul, pesan, link) VALUES (%s, %s, %s, %s)',
+            (user_id, judul, pesan or None, link)
+        )
+        conn.commit(); cur.close(); conn.close()
+    except Exception as e:
+        print(f'[ERROR] buat_notifikasi: {e}')
+
+
+def buat_notifikasi_nip(nip: str, judul: str, pesan: str = '', link: str = None):
+    if not nip:
+        return
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute('SELECT id FROM `user` WHERE nip = %s LIMIT 1', (nip,))
+        row = cur.fetchone()
+        cur.close(); conn.close()
+        if row:
+            buat_notifikasi(row[0], judul, pesan, link)
+    except Exception as e:
+        print(f'[ERROR] buat_notifikasi_nip: {e}')
+
+
+def get_notifikasi(user_id: int, limit: int = 20) -> list:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
+        cur.execute(
+            'SELECT id, judul, pesan, link, dibaca, dibuat FROM notifikasi '
+            'WHERE user_id = %s ORDER BY id DESC LIMIT %s',
+            (user_id, int(limit))
+        )
+        rows = [dict(r) for r in cur.fetchall()]
+        cur.close(); conn.close()
+        for r in rows:
+            r['dibaca'] = int(r['dibaca'] or 0)
+            r['dibuat'] = r['dibuat'].strftime('%Y-%m-%d %H:%M') if r['dibuat'] else '-'
+        return rows
+    except Exception as e:
+        print(f'[ERROR] get_notifikasi: {e}')
+        return []
+
+
+def jumlah_notif_belum_dibaca(user_id: int) -> int:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute('SELECT COUNT(*) FROM notifikasi WHERE user_id = %s AND dibaca = 0', (user_id,))
+        n = int(cur.fetchone()[0] or 0)
+        cur.close(); conn.close()
+        return n
+    except Exception as e:
+        print(f'[ERROR] jumlah_notif_belum_dibaca: {e}')
+        return 0
+
+
+def tandai_notifikasi_dibaca(user_id: int, notif_id: int = None) -> int:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        if notif_id:
+            cur.execute('UPDATE notifikasi SET dibaca = 1 WHERE id = %s AND user_id = %s', (notif_id, user_id))
+        else:
+            cur.execute('UPDATE notifikasi SET dibaca = 1 WHERE user_id = %s AND dibaca = 0', (user_id,))
+        n = cur.rowcount
+        conn.commit(); cur.close(); conn.close()
+        return n
+    except Exception as e:
+        print(f'[ERROR] tandai_notifikasi_dibaca: {e}')
+        return 0
+
+
+def kirim_pengingat_absensi(now_hm: str = None) -> int:
+    """Kirim pengingat absen masuk/pulang sesuai jam env. Dedupe per user/hari/judul."""
+    now_hm = now_hm or datetime.now().strftime('%H:%M')
+    jadwal = []
+    if os.getenv('REMINDER_MASUK', '07:45') == now_hm:
+        jadwal.append(('masuk', 'Pengingat Absen Masuk', 'Jangan lupa absen masuk hari ini.', '/'))
+    if os.getenv('REMINDER_PULANG', '17:00') == now_hm:
+        jadwal.append(('pulang', 'Pengingat Absen Pulang', 'Anda sudah absen masuk tetapi belum absen pulang.', '/'))
+    sent = 0
+    for jenis, judul, pesan, link in jadwal:
+        try:
+            conn = get_db_connection()
+            cur  = conn.cursor()
+            if jenis == 'masuk':
+                cur.execute(
+                    "SELECT id FROM `user` WHERE nip IS NOT NULL AND nip <> '' "
+                    "AND NOT EXISTS (SELECT 1 FROM notifikasi n WHERE n.user_id = `user`.id "
+                    "AND n.judul = %s AND DATE(n.dibuat) = CURDATE())",
+                    (judul,)
+                )
+            else:
+                cur.execute(
+                    "SELECT DISTINCT u.id FROM absensi a "
+                    "JOIN karyawan k ON k.id = a.karyawan_id "
+                    "JOIN `user` u ON u.nip = k.nip "
+                    "WHERE a.tanggal = CURDATE() AND a.check_in IS NOT NULL AND a.check_out IS NULL "
+                    "AND NOT EXISTS (SELECT 1 FROM notifikasi n WHERE n.user_id = u.id "
+                    "AND n.judul = %s AND DATE(n.dibuat) = CURDATE())",
+                    (judul,)
+                )
+            ids = [r[0] for r in cur.fetchall()]
+            cur.close(); conn.close()
+            for uid in ids:
+                buat_notifikasi(uid, judul, pesan, link)
+                sent += 1
+        except Exception as e:
+            print(f'[ERROR] kirim_pengingat_absensi {jenis}: {e}')
+    return sent
 
 
 # ── EDIT / HAPUS ABSENSI (Admin) ─────────────────────────────────────────────
@@ -1963,6 +2274,172 @@ def hapus_absensi(absensi_id: int, admin_id) -> dict:
         return {'success': True, 'msg': 'Data absensi berhasil dihapus'}
     except Exception as e:
         _append_audit_log('admin_hapus_absensi', {'absensi_id': absensi_id, 'success': False, 'error': str(e)})
+        return {'success': False, 'msg': str(e)}
+
+
+def _fmt_jam(v):
+    if v is None:
+        return None
+    if hasattr(v, 'strftime'):
+        return v.strftime('%H:%M')
+    if hasattr(v, 'total_seconds'):
+        total = int(v.total_seconds())
+        return f'{total // 3600:02d}:{(total % 3600) // 60:02d}'
+    return str(v)[:5]
+
+
+def ajukan_koreksi_absensi(absensi_id: int, karyawan_id: int, check_in_baru: str,
+                           check_out_baru: str, alasan: str, diajukan_oleh) -> dict:
+    """Karyawan mengajukan koreksi jam absensi untuk baris absensi miliknya."""
+    try:
+        alasan = (alasan or '').strip()
+        if not alasan:
+            return {'success': False, 'msg': 'Alasan wajib diisi.'}
+        check_in_baru = (check_in_baru or '').strip()
+        check_out_baru = (check_out_baru or '').strip()
+        if not check_in_baru and not check_out_baru:
+            return {'success': False, 'msg': 'Isi minimal jam masuk atau jam pulang baru.'}
+        for label, val in (('Jam masuk baru', check_in_baru), ('Jam pulang baru', check_out_baru)):
+            if val:
+                try:
+                    datetime.strptime(val, '%H:%M')
+                except ValueError:
+                    return {'success': False, 'msg': f'{label} tidak valid (format HH:MM).'}
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute('SELECT tanggal FROM absensi WHERE id=%s AND karyawan_id=%s',
+                    (absensi_id, karyawan_id))
+        row = cur.fetchone()
+        if not row:
+            cur.close(); conn.close()
+            return {'success': False, 'msg': 'Data absensi tidak ditemukan.'}
+        cur.execute("SELECT id FROM koreksi_absensi WHERE absensi_id=%s AND status='pending' LIMIT 1",
+                    (absensi_id,))
+        if cur.fetchone():
+            cur.close(); conn.close()
+            return {'success': False, 'msg': 'Koreksi untuk absensi ini masih menunggu persetujuan admin.'}
+        cur.execute(
+            'INSERT INTO koreksi_absensi '
+            '(absensi_id, karyawan_id, tanggal, check_in_baru, check_out_baru, alasan, diajukan_oleh) '
+            'VALUES (%s, %s, %s, %s, %s, %s, %s)',
+            (absensi_id, karyawan_id, row[0], check_in_baru or None, check_out_baru or None,
+             alasan, diajukan_oleh)
+        )
+        conn.commit()
+        new_id = cur.lastrowid
+        cur.close(); conn.close()
+        _append_audit_log('ajukan_koreksi_absensi', {
+            'koreksi_id': new_id, 'absensi_id': absensi_id, 'karyawan_id': karyawan_id,
+            'check_in_baru': check_in_baru, 'check_out_baru': check_out_baru,
+            'diajukan_oleh': diajukan_oleh, 'success': True
+        })
+        return {'success': True, 'msg': 'Pengajuan koreksi absensi terkirim, menunggu persetujuan admin.'}
+    except Exception as e:
+        _append_audit_log('ajukan_koreksi_absensi', {'absensi_id': absensi_id, 'success': False, 'error': str(e)})
+        return {'success': False, 'msg': str(e)}
+
+
+def get_koreksi_absensi(status: str = None, karyawan_id: int = None) -> list:
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
+        sql = '''
+            SELECT ka.id, ka.absensi_id, ka.karyawan_id, ka.tanggal,
+                   ka.check_in_baru, ka.check_out_baru, ka.alasan, ka.status,
+                   ka.catatan_admin, ka.dibuat, ka.diproses,
+                   k.nama, k.nip,
+                   a.check_in AS check_in_lama, a.check_out AS check_out_lama
+            FROM koreksi_absensi ka
+            JOIN karyawan k ON k.id = ka.karyawan_id
+            JOIN absensi a ON a.id = ka.absensi_id
+            WHERE 1=1
+        '''
+        params = []
+        if status:
+            sql += ' AND ka.status = %s'
+            params.append(status)
+        if karyawan_id:
+            sql += ' AND ka.karyawan_id = %s'
+            params.append(karyawan_id)
+        sql += ' ORDER BY ka.dibuat DESC'
+        cur.execute(sql, params)
+        rows = cur.fetchall()
+        cur.close(); conn.close()
+        result = []
+        for r in rows:
+            result.append({
+                'id': r['id'],
+                'absensi_id': r['absensi_id'],
+                'karyawan_id': r['karyawan_id'],
+                'nama': r['nama'],
+                'nip': r['nip'] or '-',
+                'tanggal': r['tanggal'].strftime('%Y-%m-%d') if r['tanggal'] else '-',
+                'check_in_lama': _fmt_jam(r['check_in_lama']) or '-',
+                'check_out_lama': _fmt_jam(r['check_out_lama']) or '-',
+                'check_in_baru': _fmt_jam(r['check_in_baru']) or '-',
+                'check_out_baru': _fmt_jam(r['check_out_baru']) or '-',
+                'alasan': r['alasan'] or '',
+                'status': r['status'],
+                'catatan_admin': r['catatan_admin'] or '',
+                'dibuat': r['dibuat'].strftime('%Y-%m-%d %H:%M') if r['dibuat'] else '-',
+                'diproses': r['diproses'].strftime('%Y-%m-%d %H:%M') if r['diproses'] else '-',
+            })
+        return result
+    except Exception as e:
+        print(f'[ERROR] get_koreksi_absensi: {e}')
+        return []
+
+
+def proses_koreksi_absensi(koreksi_id: int, keputusan: str, catatan_admin: str, admin_id) -> dict:
+    """Setujui (terapkan lewat edit_absensi) atau tolak pengajuan koreksi absensi."""
+    if keputusan not in ('disetujui', 'ditolak'):
+        return {'success': False, 'msg': 'Keputusan tidak valid.'}
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
+        cur.execute('''
+            SELECT ka.*, a.location AS lokasi_lama, a.shift_id AS shift_lama,
+                   a.check_in AS check_in_lama, a.check_out AS check_out_lama,
+                   a.tanggal AS tanggal_absensi
+            FROM koreksi_absensi ka
+            JOIN absensi a ON a.id = ka.absensi_id
+            WHERE ka.id = %s
+        ''', (koreksi_id,))
+        row = cur.fetchone()
+        if not row:
+            cur.close(); conn.close()
+            return {'success': False, 'msg': 'Pengajuan koreksi tidak ditemukan.'}
+        if row['status'] != 'pending':
+            cur.close(); conn.close()
+            return {'success': False, 'msg': f'Pengajuan sudah diproses ({row["status"]}).'}
+        cur.close(); conn.close()
+        if keputusan == 'disetujui':
+            ci_s = _fmt_jam(row['check_in_baru']) or _fmt_jam(row['check_in_lama']) or ''
+            co_s = _fmt_jam(row['check_out_baru']) or _fmt_jam(row['check_out_lama']) or ''
+            r = edit_absensi(
+                row['absensi_id'],
+                row['tanggal_absensi'].strftime('%Y-%m-%d') if row['tanggal_absensi'] else row['tanggal'].strftime('%Y-%m-%d'),
+                ci_s, co_s, row['lokasi_lama'], admin_id, shift_id=row['shift_lama'],
+            )
+            if not r['success']:
+                return r
+        conn = get_db_connection()
+        cur  = conn.cursor()
+        cur.execute('''
+            UPDATE koreksi_absensi
+            SET status=%s, diproses_oleh=%s, catatan_admin=%s, diproses=NOW()
+            WHERE id=%s
+        ''', (keputusan, admin_id, (catatan_admin or '').strip() or None, koreksi_id))
+        conn.commit(); cur.close(); conn.close()
+        _append_audit_log('proses_koreksi_absensi', {
+            'koreksi_id': koreksi_id, 'absensi_id': row['absensi_id'],
+            'karyawan_id': row['karyawan_id'], 'keputusan': keputusan,
+            'diproses_oleh': admin_id, 'success': True
+        })
+        msg = 'Koreksi absensi disetujui dan diterapkan.' if keputusan == 'disetujui' else 'Koreksi absensi ditolak.'
+        return {'success': True, 'msg': msg}
+    except Exception as e:
+        _append_audit_log('proses_koreksi_absensi', {'koreksi_id': koreksi_id, 'success': False, 'error': str(e)})
         return {'success': False, 'msg': str(e)}
 
 

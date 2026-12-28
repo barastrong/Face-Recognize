@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Koreksi Absensi · Admin{% endblock %}
+{% block title_short %}<i class="bi bi-clipboard-check me-1"></i> Koreksi Absensi{% endblock %}
+{% block content %}
+
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-clipboard-check" style="color:var(--accent);"></i> Koreksi Absensi</h1>
+    <div class="page-sub">Pengajuan koreksi jam absensi dari karyawan</div>
+  </div>
+</div>
+
+<div class="chip-row mb-3">
+  <a href="{{ url_for('admin_koreksi_absensi') }}" class="chip {% if not status %}active{% endif %}">Semua</a>
+  <a href="{{ url_for('admin_koreksi_absensi', status='pending') }}" class="chip {% if status == 'pending' %}active{% endif %}"><span class="dot" style="background:var(--amber);"></span> Pending</a>
+  <a href="{{ url_for('admin_koreksi_absensi', status='disetujui') }}" class="chip {% if status == 'disetujui' %}active{% endif %}"><span class="dot" style="background:var(--green);"></span> Disetujui</a>
+  <a href="{{ url_for('admin_koreksi_absensi', status='ditolak') }}" class="chip {% if status == 'ditolak' %}active{% endif %}"><span class="dot" style="background:var(--red);"></span> Ditolak</a>
+</div>
+
+<div class="card p-3">
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>No</th>
+          <th>Tanggal</th>
+          <th>Karyawan</th>
+          <th>Jam Lama</th>
+          <th>Jam Baru</th>
+          <th>Alasan</th>
+          <th>Status</th>
+          <th>Diproses</th>
+          <th>Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in data %}
+        <tr>
+          <td class="td-muted">{{ loop.index }}</td>
+          <td style="white-space:nowrap;">{{ r.tanggal }}</td>
+          <td>
+            <strong>{{ r.nama }}</strong>
+            {% if r.nip != '-' %}<div class="td-muted" style="font-size:.74rem;">{{ r.nip }}</div>{% endif %}
+          </td>
+          <td class="td-muted" style="white-space:nowrap;">{{ r.check_in_lama }} – {{ r.check_out_lama }}</td>
+          <td style="white-space:nowrap;font-weight:600;">{{ r.check_in_baru }} – {{ r.check_out_baru }}</td>
+          <td style="max-width:220px;">{{ r.alasan }}</td>
+          <td>
+            {% if r.status == 'pending' %}
+              <span class="status-badge" style="background:rgba(245,158,11,.12);color:var(--amber);border:1px solid rgba(245,158,11,.25);">Pending</span>
+            {% elif r.status == 'disetujui' %}
+              <span class="status-badge bg-green-soft" style="border:1px solid rgba(34,197,94,.25);">Disetujui</span>
+            {% else %}
+              <span class="status-badge" style="background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25);">Ditolak</span>
+            {% endif %}
+          </td>
+          <td class="td-muted" style="white-space:nowrap;font-size:.78rem;">
+            {% if r.diproses != '-' %}
+              {{ r.diproses }}
+              {% if r.catatan_admin %}<div style="max-width:180px;white-space:normal;">{{ r.catatan_admin }}</div>{% endif %}
+            {% else %}–{% endif %}
+          </td>
+          <td>
+            {% if r.status == 'pending' %}
+            <form method="POST" action="{{ url_for('admin_proses_koreksi_absensi', koreksi_id=r.id) }}"
+                  class="d-flex gap-1 flex-wrap align-items-center">
+              <input type="text" name="catatan_admin" class="form-input" placeholder="Catatan"
+                     style="width:130px;padding:4px 8px;font-size:.76rem;">
+              <button type="submit" name="keputusan" value="disetujui" class="btn-accent btn-sm-icon">
+                <i class="bi bi-check2"></i> Setujui
+              </button>
+              <button type="submit" name="keputusan" value="ditolak" class="btn-danger-soft btn-sm-icon">
+                <i class="bi bi-x"></i> Tolak
+              </button>
+            </form>
+            {% else %}
+            <span class="td-muted">–</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr>
+          <td colspan="9" style="text-align:center;color:var(--muted);padding:36px;">Belum ada pengajuan koreksi.</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

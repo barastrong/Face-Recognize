@@ -34,24 +34,30 @@
   <div class="col-6 col-lg-3">
     <div class="card metric-card">
       <div class="metric-icon bg-green-soft"><i class="bi bi-box-arrow-in-right"></i></div>
-      <div class="metric-num c-green">{{ n_masuk }}</div>
+      <div class="metric-num c-green" id="metric-masuk">{{ n_masuk }}</div>
       <div class="metric-lbl">Masuk Hari Ini</div>
     </div>
   </div>
   <div class="col-6 col-lg-3">
     <div class="card metric-card">
       <div class="metric-icon bg-amber-soft"><i class="bi bi-box-arrow-right"></i></div>
-      <div class="metric-num c-amber">{{ n_pulang }}</div>
+      <div class="metric-num c-amber" id="metric-pulang">{{ n_pulang }}</div>
       <div class="metric-lbl">Sudah Pulang</div>
     </div>
   </div>
   <div class="col-6 col-lg-3">
     <div class="card metric-card">
       <div class="metric-icon bg-red-soft"><i class="bi bi-person-x"></i></div>
-      <div class="metric-num c-red">{{ [total_karyawan - n_masuk, 0]|max }}</div>
+      <div class="metric-num c-red" id="metric-belum">{{ [total_karyawan - n_masuk, 0]|max }}</div>
       <div class="metric-lbl">Belum Absen</div>
     </div>
   </div>
+</div>
+
+<div class="d-flex gap-3 flex-wrap mb-3" style="font-size:.8rem;color:var(--muted);">
+  <span><i class="bi bi-alarm"></i> Terlambat: <strong id="sum-terlambat">{{ n_lambat_hari }}</strong></span>
+  <span><i class="bi bi-bandaid"></i> Izin: <strong id="sum-izin">{{ n_izin_hari }}</strong></span>
+  <span><i class="bi bi-arrow-repeat"></i> Diperbarui <span id="dashboard-updated">{{ diperbarui }}</span></span>
 </div>
 
 <!-- Charts Row -->
@@ -59,9 +65,16 @@
   <!-- Grafik 7 Hari -->
   <div class="col-12 col-lg-8">
     <div class="card" style="padding:20px 22px;">
-      <div class="card-header-custom">
-        <div class="card-title-text"><i class="bi bi-bar-chart-line"></i> Kehadiran 7 Hari Terakhir</div>
+      <div class="card-header-custom" style="flex-wrap:wrap;gap:8px;">
+        <div class="card-title-text"><i class="bi bi-bar-chart-line"></i> Kehadiran {{ chart_dari }} – {{ chart_sampai }}</div>
+        <form method="GET" action="{{ url_for('admin_dashboard') }}" class="d-flex gap-1 align-items-center flex-wrap">
+          <input type="date" name="dari" value="{{ chart_dari }}" class="form-input" style="width:auto;padding:4px 8px;font-size:.78rem;">
+          <span class="td-muted" style="font-size:.78rem;">s/d</span>
+          <input type="date" name="sampai" value="{{ chart_sampai }}" class="form-input" style="width:auto;padding:4px 8px;font-size:.78rem;">
+          <button type="submit" class="btn-ghost btn-sm-icon" style="padding:4px 10px;font-size:.78rem;"><i class="bi bi-funnel"></i> Terapkan</button>
+        </form>
       </div>
+      <div class="td-muted mb-2" style="font-size:.78rem;">{{ chart_total_masuk }} masuk · {{ chart_total_izin }} izin dalam rentang ini</div>
       <canvas id="chartKehadiran" height="110"></canvas>
     </div>
   </div>

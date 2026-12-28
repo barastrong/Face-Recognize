@@ -1,0 +1,91 @@
+{% extends "base.html" %}
+{% block title %}Profil Saya{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div class="page-header-left">
+    <h1><i class="bi bi-person-circle"></i> Profil Saya</h1>
+    <div class="page-sub">Informasi akun dan ganti password</div>
+  </div>
+</div>
+
+<div class="row g-4">
+  <div class="col-lg-5">
+    <div class="card">
+      <div class="card-header-custom" style="display:flex;align-items:center;gap:8px;padding:14px 20px;border-bottom:1px solid var(--border);background:rgba(79,70,229,.05);">
+        <span class="card-title-text" style="font-weight:600;font-size:.92rem;">
+          <i class="bi bi-person-vcard" style="color:var(--accent);"></i> Info Akun
+        </span>
+      </div>
+      <div class="card-body">
+        <div class="mb-3">
+          <div class="text-muted small">Username</div>
+          <strong>{{ user.username or '-' }}</strong>
+        </div>
+        <div class="mb-3">
+          <div class="text-muted small">Email</div>
+          <strong>{{ user.email }}</strong>
+        </div>
+        <div class="mb-3">
+          <div class="text-muted small">Role</div>
+          <strong>{{ user.role }}</strong>
+        </div>
+        <div class="mb-0">
+          <div class="text-muted small">NIP</div>
+          <strong>{{ user.nip or '-' }}</strong>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="col-lg-7">
+    <div class="card">
+      <div class="card-header-custom" style="display:flex;align-items:center;gap:8px;padding:14px 20px;border-bottom:1px solid var(--border);background:rgba(79,70,229,.05);">
+        <span class="card-title-text" style="font-weight:600;font-size:.92rem;">
+          <i class="bi bi-key" style="color:var(--accent);"></i> Ganti Password
+        </span>
+      </div>
+      <div class="card-body">
+        <form method="POST" action="{{ url_for('profile') }}" autocomplete="off">
+          <div class="mb-3">
+            <label class="form-label">Password Lama</label>
+            <input type="password" name="old_password" class="form-input" required
+                   autocomplete="current-password">
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Password Baru</label>
+            <input type="password" name="new_password" class="form-input" required minlength="6"
+                   autocomplete="new-password">
+            <div class="form-text" style="font-size:.72rem;margin-top:4px;">Minimal 6 karakter.</div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Konfirmasi Password Baru</label>
+            <input type="password" name="confirm_password" class="form-input" required minlength="6"
+                   autocomplete="new-password">
+          </div>
+          <button type="submit" class="btn-accent">
+            <i class="bi bi-check2-circle"></i> Simpan Password
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <div class="card mt-4">
+      <div class="card-header-custom" style="display:flex;align-items:center;gap:8px;padding:14px 20px;border-bottom:1px solid var(--border);background:rgba(79,70,229,.05);">
+        <span class="card-title-text" style="font-weight:600;font-size:.92rem;">
+          <i class="bi bi-box-arrow-right" style="color:var(--accent);"></i> Sesi Perangkat
+        </span>
+      </div>
+      <div class="card-body">
+        <p class="text-muted small mb-3">Keluar dari semua perangkat yang sedang login dengan akun ini.</p>
+        <form method="POST" action="{{ url_for('logout_semua') }}"
+              onsubmit="return confirm('Keluar dari semua perangkat?');">
+          <button type="submit" class="btn-accent" style="background:var(--red);border-color:var(--red);">
+            <i class="bi bi-box-arrow-right"></i> Logout Semua Perangkat
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

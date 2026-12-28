@@ -1,0 +1,162 @@
+{% extends "base.html" %}
+{% block title %}Lokasi Kantor · Admin{% endblock %}
+{% block title_short %}<i class="bi bi-geo-alt"></i> Lokasi Kantor{% endblock %}
+{% block content %}
+
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-geo-alt" style="color:var(--accent);"></i> Lokasi Kantor</h1>
+    <div class="page-sub">{{ lokasi|length }} lokasi terdaftar · geofence absensi memakai lokasi aktif terdekat</div>
+  </div>
+</div>
+
+<div class="row g-3 align-items-start">
+
+  <!-- Form Tambah -->
+  <div class="col-lg-4">
+    <div class="card h-100">
+      <div class="card-body">
+        <div class="card-header-custom">
+          <div class="card-title-text"><i class="bi bi-plus-circle"></i> Tambah Lokasi</div>
+        </div>
+        <form method="POST" action="{{ url_for('admin_tambah_lokasi') }}">
+          <div class="mb-3">
+            <label class="form-label">Nama Lokasi *</label>
+            <input class="form-input" type="text" name="nama" required placeholder="cth: Kantor Pusat">
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Latitude *</label>
+            <input class="form-input" type="number" step="any" name="lat" required placeholder="-7.31268">
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Longitude *</label>
+            <input class="form-input" type="number" step="any" name="lon" required placeholder="112.70607">
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Radius (meter) *</label>
+            <input class="form-input" type="number" min="1" name="radius_m" value="100" required>
+          </div>
+          <div class="form-check mb-3">
+            <input class="form-check-input" type="checkbox" name="aktif" value="1" id="add-aktif" checked>
+            <label class="form-check-label" for="add-aktif">Aktif</label>
+          </div>
+          <button class="btn-accent w-100 justify-content-center" type="submit">
+            <i class="bi bi-plus-lg"></i> Tambah
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Tabel Lokasi -->
+  <div class="col-lg-8">
+    <div class="card">
+      <div class="card-body">
+        <div class="card-header-custom">
+          <div class="card-title-text"><i class="bi bi-table"></i> Daftar Lokasi</div>
+          <span style="font-size:.8rem;color:var(--muted);">{{ lokasi|length }} lokasi</span>
+        </div>
+        <div class="table-wrap">
+          <table class="data-table">
+            <thead>
+              <tr><th>No</th><th>Nama</th><th>Koordinat</th><th>Radius</th><th>Status</th><th>Aksi</th></tr>
+            </thead>
+            <tbody>
+              {% for l in lokasi %}
+              <tr>
+                <td class="td-muted">{{ loop.index }}</td>
+                <td><strong>{{ l.nama }}</strong></td>
+                <td class="td-muted" style="white-space:nowrap;">{{ l.lat }}, {{ l.lon }}</td>
+                <td class="td-muted">{{ l.radius_m }} m</td>
+                <td>
+                  {% if l.aktif %}
+                  <span class="badge bg-success">Aktif</span>
+                  {% else %}
+                  <span class="badge bg-secondary">Nonaktif</span>
+                  {% endif %}
+                </td>
+                <td>
+                  <div class="d-flex gap-2">
+                    <button type="button" class="btn-ghost btn-sm-icon"
+                      onclick='openEditLokasi({{ l.id }}, {{ l.nama|tojson }}, {{ l.lat }}, {{ l.lon }}, {{ l.radius_m }}, {{ l.aktif }})'>
+                      <i class="bi bi-pencil"></i> Edit
+                    </button>
+                    <form method="POST" action="{{ url_for('admin_hapus_lokasi', lokasi_id=l.id) }}"
+                          onsubmit="return confirm('Hapus lokasi {{ l.nama|e }}?')" style="margin:0;">
+                      <button class="btn-danger-soft btn-sm-icon" type="submit">
+                        <i class="bi bi-trash3"></i> Hapus
+                      </button>
+                    </form>
+                  </div>
+                </td>
+              </tr>
+              {% else %}
+              <tr>
+                <td colspan="6" class="text-center" style="color:var(--muted);padding:36px;">
+                  Belum ada lokasi. Bila kosong, geofence memakai OFFICE_* dari .env (atau nonaktif).
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<!-- Modal Edit -->
+<div class="modal fade" id="modalEdit" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form id="edit-form" method="POST">
+        <div class="modal-header">
+          <h5 class="modal-title"><i class="bi bi-pencil c-accent"></i> Edit Lokasi</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="mb-3">
+            <label class="form-label">Nama Lokasi *</label>
+            <input class="form-input" type="text" name="nama" id="edit-nama" required>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Latitude *</label>
+            <input class="form-input" type="number" step="any" name="lat" id="edit-lat" required>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Longitude *</label>
+            <input class="form-input" type="number" step="any" name="lon" id="edit-lon" required>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Radius (meter) *</label>
+            <input class="form-input" type="number" min="1" name="radius_m" id="edit-radius" required>
+          </div>
+          <div class="form-check mb-1">
+            <input class="form-check-input" type="checkbox" name="aktif" value="1" id="edit-aktif">
+            <label class="form-check-label" for="edit-aktif">Aktif</label>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-ghost" data-bs-dismiss="modal">Batal</button>
+          <button type="submit" class="btn-accent"><i class="bi bi-save"></i> Simpan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+{% block scripts %}
+<script>
+function openEditLokasi(id, nama, lat, lon, radius, aktif) {
+  document.getElementById('edit-nama').value = nama;
+  document.getElementById('edit-lat').value = lat;
+  document.getElementById('edit-lon').value = lon;
+  document.getElementById('edit-radius').value = radius;
+  document.getElementById('edit-aktif').checked = !!aktif;
+  document.getElementById('edit-form').action = '/admin/lokasi/edit/' + id;
+  new bootstrap.Modal(document.getElementById('modalEdit')).show();
+}
+</script>
+{% endblock %}

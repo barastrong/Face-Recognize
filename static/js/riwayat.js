@@ -11,4 +11,12 @@
     });
   }
   tick(); setInterval(tick, 1000);
+
+  window.openKoreksi = function(id, tanggal, checkIn, checkOut) {
+    document.getElementById('koreksi-absensi-id').value = id;
+    document.getElementById('koreksi-tanggal').textContent = tanggal;
+    document.getElementById('koreksi-check-in').value = checkIn || '';
+    document.getElementById('koreksi-check-out').value = checkOut || '';
+    new bootstrap.Modal(document.getElementById('modalKoreksi')).show();
+  };
 })();

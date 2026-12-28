@@ -87,7 +87,7 @@
   <div class="col-6 col-lg">
     <div class="card metric-card">
       <div class="metric-icon bg-accent-soft"><i class="bi bi-calendar-check"></i></div>
-      <div class="metric-num c-accent">{{ data|length }}</div>
+      <div class="metric-num c-accent">{{ total }}</div>
       <div class="metric-lbl">Total Hadir</div>
     </div>
   </div>
@@ -129,10 +129,37 @@
 </div>
 {% endif %}
 
+{% if rekap_lambat %}
+<!-- ── Rekap Keterlambatan ── -->
+<div class="card p-3 mb-4">
+  <div class="card-header-custom">
+    <span class="card-title-text"><i class="bi bi-alarm"></i> Rekap Keterlambatan</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr><th>Nama</th><th>NIP</th><th>Divisi</th><th>Jumlah Terlambat</th><th>Total Menit</th></tr>
+      </thead>
+      <tbody>
+        {% for r in rekap_lambat %}
+        <tr>
+          <td><strong>{{ r.nama }}</strong></td>
+          <td class="td-muted">{{ r.nip }}</td>
+          <td class="td-muted">{{ r.divisi }}</td>
+          <td><span class="status-badge badge-lambat">{{ r.jumlah }}×</span></td>
+          <td>{{ r.menit }} mnt</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endif %}
+
 <!-- ── Table ── -->
 <div class="card p-3">
   <div class="card-header-custom">
-    <span class="card-title-text"><i class="bi bi-table"></i> Detail Absensi <span class="td-muted" style="font-weight:400;font-size:.75rem;">({{ data|length }} baris)</span></span>
+    <span class="card-title-text"><i class="bi bi-table"></i> Detail Absensi <span class="td-muted" style="font-weight:400;font-size:.75rem;">({{ total }} baris{% if total_pages > 1 %}, menampilkan {{ offset + 1 }}–{{ offset + data|length }}{% endif %})</span></span>
     {% if status_filter %}
     <a href="{{ url_for('admin_laporan', dari=tgl_awal, sampai=tgl_akhir, nama=nama_filter) }}" class="btn-ghost btn-sm-icon">
       <i class="bi bi-x-circle"></i> Hapus Filter
@@ -140,7 +167,7 @@
     {% endif %}
   </div>
   <div class="table-wrap">
-    <table class="data-table">
+    <table class="data-table" data-server-paginated>
       <thead>
         <tr>
           <th>No</th><th>Tanggal</th><th>Karyawan</th><th>Divisi</th>
@@ -151,7 +178,7 @@
       <tbody>
         {% for a in data %}
         <tr>
-          <td class="td-muted">{{ loop.index }}</td>
+          <td class="td-muted">{{ offset + loop.index }}</td>
           <td style="white-space:nowrap;">{{ a.tanggal }}</td>
           <td>
             <div class="cell-name">{{ a.nama }}</div>
@@ -235,6 +262,25 @@
       </tbody>
     </table>
   </div>
+  {% if total_pages > 1 %}
+  <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mt-3">
+    <span style="font-size:.78rem;color:var(--muted);">Halaman {{ page }} dari {{ total_pages }}</span>
+    <div class="d-flex gap-2">
+      {% if page > 1 %}
+      <a class="btn-ghost btn-sm-icon text-decoration-none"
+         href="{{ url_for('admin_laporan', dari=tgl_awal, sampai=tgl_akhir, nama=nama_filter or None, status=status_filter or None, page=page - 1) }}">
+        <i class="bi bi-chevron-left"></i> Sebelumnya
+      </a>
+      {% endif %}
+      {% if page < total_pages %}
+      <a class="btn-ghost btn-sm-icon text-decoration-none"
+         href="{{ url_for('admin_laporan', dari=tgl_awal, sampai=tgl_akhir, nama=nama_filter or None, status=status_filter or None, page=page + 1) }}">
+        Berikutnya <i class="bi bi-chevron-right"></i>
+      </a>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
 </div>
 
 <!-- Modal Edit Absensi -->

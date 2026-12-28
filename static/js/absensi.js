@@ -239,6 +239,8 @@
       if (!resp.ok) return;
       const data = await resp.json();
       if (!data.recognized || autoScanBlocked()) return;
+      if (data.quality && !data.quality.ok) return;
+      if (data.liveness && data.liveness.ok === false) return;
       beepRecognized();
       await doScan();
     } catch (_) {} finally { _autoBusy = false; }
@@ -319,10 +321,18 @@
       _pendingImage = b64; _pendingLoc = locPayload;
       try {
         const resp = await fetch("/api/absen", { method:"POST", headers:{"Content-Type":"application/json"},
-          body: JSON.stringify({image:b64, tipe:"__preview__", location:locPayload, coords:currentCoords}) });
+          body: JSON.stringify({image:b64, tipe:"__preview__", location:locPayload, coords:currentCoords, upload:!!uploadedDataUrl}) });
         const data = await resp.json();
         if (data.face_image) { document.getElementById("result-img").src=data.face_image; document.getElementById("result-img").style.display="block"; document.getElementById("video").style.display="none"; }
-        if (data.recognized) {
+        if (data.recognized && data.quality && !data.quality.ok) {
+          setStatus("error","bi-x-circle","Kualitas foto kurang", data.quality.issues.join("; "));
+          document.getElementById("btn-reset").classList.add("show");
+          document.getElementById("btn-scan").disabled = false;
+        } else if (data.recognized && data.liveness && data.liveness.ok === false) {
+          setStatus("error","bi-x-circle","Wajah terlihat statis","Kemungkinan foto/video statis — gerakkan wajah lalu scan ulang");
+          document.getElementById("btn-reset").classList.add("show");
+          document.getElementById("btn-scan").disabled = false;
+        } else if (data.recognized) {
           document.getElementById("shift-modal-sub").textContent = "Halo " + data.nama + "! Pilih shift untuk absensi masuk hari ini.";
           _selectedShiftId = null; _pendingFaceData = data;
           document.querySelectorAll(".shift-opt").forEach(el => el.classList.remove("active"));
@@ -348,13 +358,13 @@
   }
   async function confirmShift() {
     document.getElementById("shift-modal").classList.remove("show");
-    await submitAbsen(_pendingImage, _pendingLoc, _selectedShiftId);
+    await submitAbsen(uploadedDataUrl || captureFrame(), _pendingLoc, _selectedShiftId);
   }
 
   async function submitAbsen(b64, locPayload, shiftId) {
     try {
       const resp = await fetch("/api/absen", { method:"POST", headers:{"Content-Type":"application/json"},
-        body: JSON.stringify({image:b64, tipe, location:formatCoordLocation(locPayload), shift_id:shiftId, coords:currentCoords}) });
+        body: JSON.stringify({image:b64, tipe, location:formatCoordLocation(locPayload), shift_id:shiftId, coords:currentCoords, upload:!!uploadedDataUrl}) });
       const data = await resp.json();
       if (data.face_image) { document.getElementById("result-img").src=data.face_image; document.getElementById("result-img").style.display="block"; document.getElementById("video").style.display="none"; }
       if (data.recognized) {

@@ -6,7 +6,7 @@
 <div class="page-header">
   <div>
     <h1><i class="bi bi-people" style="color:var(--accent);"></i> Data Karyawan</h1>
-    <div class="page-sub">{{ karyawan|length }} karyawan terdaftar</div>
+    <div class="page-sub">{{ total }} karyawan{% if q %} cocok dengan "{{ q }}"{% endif %} · {{ total_semua }} terdaftar</div>
   </div>
   <a href="{{ url_for('admin_daftar_karyawan') }}" class="btn-accent">
     <i class="bi bi-person-plus"></i> Daftarkan Karyawan
@@ -22,16 +22,29 @@
   </form>
 </div>
 
+<div class="card p-3 mb-3">
+  <form method="GET" action="{{ url_for('admin_karyawan') }}" class="d-flex gap-2 flex-wrap align-items-center">
+    <input type="text" name="q" value="{{ q }}" class="form-input" style="max-width:320px;"
+           placeholder="Cari nama, NIP, atau divisi...">
+    <button class="btn-accent btn-sm-icon" type="submit"><i class="bi bi-search"></i> Cari</button>
+    {% if q %}
+    <a href="{{ url_for('admin_karyawan') }}" class="btn-ghost btn-sm-icon text-decoration-none">
+      <i class="bi bi-x-circle"></i> Reset
+    </a>
+    {% endif %}
+  </form>
+</div>
+
 <div class="card p-3">
   <div class="table-wrap">
-    <table class="data-table">
+    <table class="data-table" data-server-paginated>
       <thead>
         <tr><th>No</th><th>NIP</th><th>Nama</th><th>Divisi</th><th>Terdaftar</th><th>Aksi</th></tr>
       </thead>
       <tbody>
         {% for k in karyawan %}
         <tr>
-          <td class="td-muted">{{ loop.index }}</td>
+          <td class="td-muted">{{ offset + loop.index }}</td>
           <td class="td-muted">{{ k.nip }}</td>
           <td><strong>{{ k.nama }}</strong></td>
           <td class="td-muted">{{ k.divisi or '–' }}</td>
@@ -56,15 +69,37 @@
         </tr>
         {% else %}
         <tr>
-          <td colspan="7" style="text-align:center;color:var(--muted);padding:36px;">
+          <td colspan="6" style="text-align:center;color:var(--muted);padding:36px;">
+            {% if q %}
+            Tidak ada karyawan yang cocok dengan "{{ q }}".
+            <a href="{{ url_for('admin_karyawan') }}" style="color:var(--accent);">Reset pencarian</a>
+            {% else %}
             Belum ada karyawan.
             <a href="{{ url_for('admin_daftar_karyawan') }}" style="color:var(--accent);">Daftarkan sekarang</a>
+            {% endif %}
           </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+  {% if total_pages > 1 %}
+  <div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mt-3">
+    <span style="font-size:.78rem;color:var(--muted);">Halaman {{ page }} dari {{ total_pages }}</span>
+    <div class="d-flex gap-2">
+      {% if page > 1 %}
+      <a class="btn-ghost btn-sm-icon text-decoration-none" href="{{ url_for('admin_karyawan', q=q or None, page=page - 1) }}">
+        <i class="bi bi-chevron-left"></i> Sebelumnya
+      </a>
+      {% endif %}
+      {% if page < total_pages %}
+      <a class="btn-ghost btn-sm-icon text-decoration-none" href="{{ url_for('admin_karyawan', q=q or None, page=page + 1) }}">
+        Berikutnya <i class="bi bi-chevron-right"></i>
+      </a>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
 </div>
 
 <!-- Modal Edit Karyawan -->

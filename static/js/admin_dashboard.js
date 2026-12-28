@@ -103,6 +103,22 @@
     });
   }
 
+  // Ringkasan realtime (polling 30 detik)
+  function refreshDashboardSummary() {
+    fetch('/api/admin/dashboard-summary', { headers: { 'Accept': 'application/json' } })
+      .then(function(r) { return r.ok ? r.json() : null; })
+      .then(function(d) {
+        if (!d) return;
+        document.getElementById('metric-masuk').textContent  = d.hadir;
+        document.getElementById('metric-pulang').textContent = d.pulang;
+        document.getElementById('metric-belum').textContent  = Math.max(d.total - d.hadir, 0);
+        document.getElementById('sum-terlambat').textContent = d.terlambat;
+        document.getElementById('sum-izin').textContent      = d.izin;
+        document.getElementById('dashboard-updated').textContent = d.timestamp;
+      }).catch(function() {});
+  }
+  setInterval(refreshDashboardSummary, 30000);
+
   // Edit / Hapus Absensi
   document.addEventListener('click', function(e) {
     var btnEdit = e.target.closest('.btn-edit-absensi');

@@ -1,4 +1,5 @@
       (function () {
+        if (!document.getElementById('sidebar-absensi')) return;
         var userNip = document.body.dataset.nip || '';
         function loadSidebarAbsensi() {
           fetch('/api/absensi-hari-ini')
@@ -120,7 +121,7 @@
     }
 
     document.addEventListener('DOMContentLoaded', function () {
-      document.querySelectorAll('.data-table').forEach(paginateTable);
+      document.querySelectorAll('.data-table:not([data-server-paginated])').forEach(paginateTable);
 
       // ── Rupiah input formatter ──────────────────────────────────────────
       function formatRupiah(val) {
@@ -144,4 +145,93 @@
         });
       });
     });
+
+    (function () {
+      var btn = document.getElementById('btn-notif');
+      if (!btn) return;
+      var badge = document.getElementById('notif-badge');
+      var dropdown = document.getElementById('notif-dropdown');
+      var list = document.getElementById('notif-list');
+      var readAll = document.getElementById('notif-read-all');
+
+      function postRead(id) {
+        return fetch('/api/notifikasi/baca', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(id ? { id: id } : {})
+        });
+      }
+
+      function render(data) {
+        var unread = data.unread || 0;
+        if (unread > 0) {
+          badge.style.display = 'inline-block';
+          badge.textContent = unread > 99 ? '99+' : String(unread);
+        } else {
+          badge.style.display = 'none';
+        }
+        list.innerHTML = '';
+        var items = data.items || [];
+        if (!items.length) {
+          var empty = document.createElement('div');
+          empty.style.cssText = 'padding:14px;text-align:center;color:var(--muted);font-size:.76rem;';
+          empty.textContent = 'Belum ada notifikasi';
+          list.appendChild(empty);
+          return;
+        }
+        items.forEach(function (n) {
+          var item = document.createElement('a');
+          item.href = '#';
+          item.style.cssText = 'display:block;padding:8px 10px;border-radius:8px;text-decoration:none;color:var(--text);border:1px solid ' + (n.dibaca ? 'transparent' : 'var(--border)') + ';background:' + (n.dibaca ? 'transparent' : 'var(--surface2)') + ';margin-bottom:6px;';
+          var title = document.createElement('div');
+          title.style.cssText = 'font-size:.78rem;font-weight:700;display:flex;justify-content:space-between;gap:8px;';
+          var judul = document.createElement('span');
+          judul.textContent = n.judul || '';
+          var time = document.createElement('span');
+          time.style.cssText = 'font-weight:400;color:var(--muted);font-size:.68rem;white-space:nowrap;';
+          time.textContent = n.dibuat || '';
+          title.appendChild(judul);
+          title.appendChild(time);
+          item.appendChild(title);
+          if (n.pesan) {
+            var msg = document.createElement('div');
+            msg.style.cssText = 'font-size:.74rem;color:var(--muted);margin-top:2px;';
+            msg.textContent = n.pesan;
+            item.appendChild(msg);
+          }
+          item.addEventListener('click', function (ev) {
+            ev.preventDefault();
+            var go = function () { window.location.href = n.link || '/'; };
+            if (n.dibaca) { go(); return; }
+            postRead(n.id).then(go).catch(go);
+          });
+          list.appendChild(item);
+        });
+      }
+
+      function load() {
+        fetch('/api/notifikasi')
+          .then(function (r) { return r.json(); })
+          .then(render)
+          .catch(function () { });
+      }
+
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var isOpen = dropdown.style.display !== 'none';
+        dropdown.style.display = isOpen ? 'none' : 'block';
+        if (!isOpen) load();
+      });
+      dropdown.addEventListener('click', function (ev) { ev.stopPropagation(); });
+      document.addEventListener('click', function () { dropdown.style.display = 'none'; });
+
+      if (readAll) {
+        readAll.addEventListener('click', function () {
+          postRead().then(load).catch(function () { });
+        });
+      }
+
+      load();
+      setInterval(load, 30000);
+    })();
   

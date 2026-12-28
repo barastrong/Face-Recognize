@@ -57,13 +57,16 @@ FaceRecognize/
 
 | Halaman | Fungsi |
 |---|---|
-| Absensi | Absen masuk/pulang via kamera (HP/laptop) atau upload foto, auto-scan + beep, validasi geofence lokasi |
+| Absensi | Absen masuk/pulang via kamera (HP/laptop) atau upload foto, auto-scan + beep, cek kualitas foto & liveness, validasi geofence multi-lokasi |
+| Lokasi Kantor (Admin) | Kelola multi-lokasi geofence absensi (radius & status aktif per lokasi; fallback ke `OFFICE_*` bila kosong) |
 | Dashboard | Ringkasan kehadiran, grafik, log aktivitas |
 | Data Karyawan | Daftar, registrasi wajah (multi-foto), registrasi ulang wajah, import CSV, hapus karyawan |
 | Shift & Grup Shift | Atur shift, shift harian, lembur, home early |
 | Laporan | Laporan kehadiran, laporan gaji, export, potongan, bonus |
 | Izin / Sakit | Pengajuan & persetujuan dengan bukti upload |
 | Users | Manajemen akun admin/karyawan |
+| Profil | Ganti password, logout semua perangkat |
+| Lupa Password | Reset password via token sekali pakai (email SMTP atau log audit bila SMTP belum diset) |
 
 ## Konfigurasi `.env`
 
@@ -75,6 +78,10 @@ FaceRecognize/
 | `SIMILARITY_THRESH` | Ambang cosine similarity (default `0.40`) |
 | `OFFICE_LAT`, `OFFICE_LON` | Koordinat kantor untuk geofence (kosong = nonaktif) |
 | `OFFICE_RADIUS_M` | Radius maksimal absensi dalam meter (`0` = nonaktif) |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_TLS` | Email lupa password (`SMTP_PORT` default `587`, port `465` = SSL, `SMTP_TLS=0` = tanpa STARTTLS). Bila `SMTP_HOST` kosong, tautan reset ditulis ke `data/logs/system.log` |
+| `ABSEN_COOLDOWN_S` | Jeda minimal antar absensi sukses per karyawan (default `180` detik) |
+| `LIVENESS_MIN_DIFF` | Ambang beda rata-rata frame 64x64 grayscale (0–255) agar wajah tidak dianggap foto statis (default `1.2`) |
+| `REMINDER_MASUK`, `REMINDER_PULANG` | Jam notifikasi pengingat absen masuk/pulang (default `07:45` / `17:00`) |
 
 ## Backup Database
 

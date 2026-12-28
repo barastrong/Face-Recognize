@@ -63,6 +63,7 @@
           <th>Durasi</th>
           <th>Status</th>
           <th>Lokasi</th>
+          <th>Aksi</th>
         </tr>
       </thead>
       <tbody>
@@ -104,9 +105,6 @@
             {% else %}
               <span class="td-muted">–</span>
             {% endif %}
-          </td>           <td class="td-muted" style="font-size:.74rem;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
-               title="{{ r.location }}">
-             {{ r.location | format_location if r.location != '-' else '–' }}
           </td>
           <td>
             {% if r.status_absen == 'Lupa Absen' %}
@@ -119,16 +117,63 @@
               <span class="status-badge badge-karyawan">{{ r.status_absen }}</span>
             {% endif %}
           </td>
+          <td class="td-muted" style="font-size:.74rem;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+               title="{{ r.location }}">
+             {{ r.location | format_location if r.location != '-' else '–' }}
+          </td>
+          <td style="white-space:nowrap;">
+            <button type="button" class="btn-ghost btn-sm-icon"
+              onclick="openKoreksi({{ r.absensi_id }}, '{{ r.tanggal }}', '{{ r.check_in if r.check_in != '-' else '' }}', '{{ r.check_out if r.check_out != '-' else '' }}')">
+              <i class="bi bi-pencil-square"></i> Koreksi
+            </button>
+          </td>
         </tr>
         {% else %}
         <tr>
-          <td colspan="8" style="text-align:center;color:var(--muted);padding:36px;">
+          <td colspan="10" style="text-align:center;color:var(--muted);padding:36px;">
             Belum ada riwayat absensi
           </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
+  </div>
+</div>
+
+<!-- Modal Ajukan Koreksi -->
+<div class="modal fade" id="modalKoreksi" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form method="POST" action="{{ url_for('ajukan_koreksi_absensi_route') }}">
+        <input type="hidden" name="absensi_id" id="koreksi-absensi-id">
+        <div class="modal-header">
+          <h5 class="modal-title"><i class="bi bi-pencil-square c-accent"></i> Ajukan Koreksi Absensi</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+        <div class="modal-body">
+          <div class="mb-3" style="font-size:.85rem;color:var(--muted);">
+            Tanggal: <strong id="koreksi-tanggal" style="color:var(--text);"></strong>
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Jam Masuk Baru (opsional)</label>
+            <input type="time" name="check_in_baru" id="koreksi-check-in" class="form-input">
+          </div>
+          <div class="mb-3">
+            <label class="form-label">Jam Pulang Baru (opsional)</label>
+            <input type="time" name="check_out_baru" id="koreksi-check-out" class="form-input">
+          </div>
+          <div class="mb-1">
+            <label class="form-label">Alasan</label>
+            <textarea name="alasan" class="form-input" rows="2" required
+              placeholder="Contoh: lupa check-out, mesin absensi error…"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-ghost" data-bs-dismiss="modal">Batal</button>
+          <button type="submit" class="btn-accent"><i class="bi bi-send"></i> Kirim</button>
+        </div>
+      </form>
+    </div>
   </div>
 </div>
 

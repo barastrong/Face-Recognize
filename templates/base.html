@@ -4,6 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>{% block title %}Face ID Absensi{% endblock %}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -11,6 +12,7 @@
   <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/base.css') }}">
+  <script src="{{ url_for('static', filename='js/csrf.js') }}"></script>
 </head>
 
 <body data-nip="{{ session.get('nip') or '' }}">
@@ -56,6 +58,10 @@
         onclick="closeSidebar()">
         <span class="nav-icon"><i class="bi bi-bandaid"></i></span> Surat Izin / Sakit
       </a>
+      <a href="{{ url_for('profile') }}" class="nav-link {% if request.endpoint == 'profile' %}active{% endif %}"
+        onclick="closeSidebar()">
+        <span class="nav-icon"><i class="bi bi-person-circle"></i></span> Profil Saya
+      </a>
 
       {% if session.get('role') == 'admin' %}
       <div class="nav-section mt-2">Admin</div>
@@ -72,6 +78,11 @@
         class="nav-link {% if request.endpoint == 'admin_divisi' %}active{% endif %}"
         onclick="closeSidebar()">
         <span class="nav-icon"><i class="bi bi-diagram-3"></i></span> Divisi
+      </a>
+      <a href="{{ url_for('admin_lokasi') }}"
+        class="nav-link {% if request.endpoint == 'admin_lokasi' %}active{% endif %}"
+        onclick="closeSidebar()">
+        <span class="nav-icon"><i class="bi bi-geo-alt"></i></span> Lokasi Kantor
       </a>
       <a href="{{ url_for('admin_laporan') }}"
         class="nav-link {% if request.endpoint == 'admin_laporan' %}active{% endif %}" onclick="closeSidebar()">
@@ -114,6 +125,14 @@
         class="nav-link {% if request.endpoint in ['admin_izin_sakit'] %}active{% endif %}" onclick="closeSidebar()">
         <span class="nav-icon"><i class="bi bi-bandaid"></i></span> Izin / Sakit
       </a>
+      <a href="{{ url_for('admin_koreksi_absensi') }}"
+        class="nav-link {% if request.endpoint == 'admin_koreksi_absensi' %}active{% endif %}" onclick="closeSidebar()">
+        <span class="nav-icon"><i class="bi bi-clipboard-check"></i></span> Koreksi Absensi
+      </a>
+      <a href="{{ url_for('admin_saldo_cuti') }}"
+        class="nav-link {% if request.endpoint == 'admin_saldo_cuti' %}active{% endif %}" onclick="closeSidebar()">
+        <span class="nav-icon"><i class="bi bi-calendar-heart"></i></span> Saldo Cuti
+      </a>
       <a href="{{ url_for('admin_potongan') }}"
         class="nav-link {% if request.endpoint == 'admin_potongan' %}active{% endif %}" onclick="closeSidebar()">
         <span class="nav-icon"><i class="bi bi-scissors"></i></span> Potongan
@@ -143,7 +162,6 @@
         <div style="color:var(--muted);padding:4px 2px;font-size:.74rem;">Memuat…</div>
       </div>
     </div>
-    <script src="{{ url_for('static', filename='js/base.js') }}"></script>
     {% endif %}
 
     <div class="sidebar-footer">
@@ -169,6 +187,20 @@
       <span class="topbar-title"><i class="bi bi-grid me-1"></i> Dashboard</span>
       <div class="topbar-right">
         {% if session.get('user_id') %}
+        <div style="position:relative;">
+          <button type="button" id="btn-notif" aria-label="Notifikasi"
+                  style="background:transparent;border:1px solid var(--border);color:var(--text);border-radius:8px;width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;position:relative;cursor:pointer;">
+            <i class="bi bi-bell"></i>
+            <span id="notif-badge" style="display:none;position:absolute;top:-6px;right:-6px;background:var(--red);color:#fff;font-size:.62rem;font-weight:700;border-radius:10px;min-width:18px;height:18px;line-height:18px;padding:0 4px;text-align:center;">0</span>
+          </button>
+          <div id="notif-dropdown" style="display:none;position:absolute;right:0;top:44px;width:320px;max-height:400px;overflow-y:auto;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);z-index:200;">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--border);">
+              <strong style="font-size:.82rem;">Notifikasi</strong>
+              <button type="button" id="notif-read-all" style="background:none;border:none;color:var(--accent);font-size:.72rem;cursor:pointer;padding:0;">Tandai semua dibaca</button>
+            </div>
+            <div id="notif-list" style="padding:6px;"></div>
+          </div>
+        </div>
         <a href="{{ url_for('logout') }}" class="btn-logout">
           <i class="bi bi-box-arrow-right"></i>
           <span>Logout</span>
@@ -198,7 +230,7 @@
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-  
+  <script src="{{ url_for('static', filename='js/base.js') }}"></script>
   {% block scripts %}{% endblock %}
 </body>
 

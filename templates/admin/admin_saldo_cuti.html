@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}Saldo Cuti · Face ID{% endblock %}
+{% block title_short %}<i class="bi bi-calendar-heart me-1"></i> Saldo Cuti{% endblock %}
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-calendar-heart" style="color:var(--accent);"></i> Saldo Cuti</h1>
+    <div class="page-sub">Jatah dan pemakaian cuti per karyawan — izin yang dicatat otomatis mengurangi saldo</div>
+  </div>
+</div>
+
+<div class="card p-3">
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>No</th><th>Nama</th><th>NIP</th><th>Divisi</th>
+          <th>Jatah</th><th>Terpakai</th><th>Sisa</th><th>Atur</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for r in rows %}
+        <tr>
+          <td class="td-muted">{{ loop.index }}</td>
+          <td><strong>{{ r.nama }}</strong></td>
+          <td class="td-muted">{{ r.nip }}</td>
+          <td class="td-muted">{{ r.divisi }}</td>
+          <td>{{ r.jatah_cuti }}</td>
+          <td>{{ r.terpakai }}</td>
+          <td>
+            {% if r.sisa < 0 %}
+              <span class="status-badge badge-lambat">{{ r.sisa }}</span>
+            {% else %}
+              {{ r.sisa }}
+            {% endif %}
+          </td>
+          <td style="white-space:nowrap;">
+            <form method="POST" action="{{ url_for('admin_saldo_cuti') }}" class="d-flex gap-1 align-items-center">
+              <input type="hidden" name="karyawan_id" value="{{ r.karyawan_id }}">
+              <input type="number" name="jatah_cuti" min="0" value="{{ r.jatah_cuti }}" class="form-input" style="width:70px;padding:4px 6px;font-size:.78rem;" title="Jatah cuti">
+              <input type="number" name="terpakai" min="0" value="{{ r.terpakai }}" class="form-input" style="width:70px;padding:4px 6px;font-size:.78rem;" title="Terpakai">
+              <button type="submit" class="btn-accent btn-sm-icon" style="padding:4px 8px;font-size:.75rem;" title="Simpan"><i class="bi bi-check-lg"></i></button>
+            </form>
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="8" style="text-align:center;color:var(--muted);padding:36px;">Belum ada data karyawan</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
