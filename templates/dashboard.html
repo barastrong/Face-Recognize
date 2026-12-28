@@ -9,6 +9,51 @@
   </div>
 </div>
 
+{% if self_rekap or self_cuti %}
+<div class="row g-3 mb-4">
+  {% if self_rekap %}
+  <div class="col-12 col-md-4">
+    <div class="card p-3 h-100">
+      <div class="td-muted" style="font-size:.76rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;">
+        <i class="bi bi-calendar-check"></i> Absensi Saya · Bulan Ini
+      </div>
+      <div class="d-flex gap-3 mt-2 flex-wrap">
+        <div><div class="metric-num">{{ self_rekap.hadir }}</div><div class="td-muted" style="font-size:.72rem;">Hadir</div></div>
+        <div><div class="metric-num" style="color:var(--amber);">{{ self_rekap.terlambat }}</div><div class="td-muted" style="font-size:.72rem;">Terlambat</div></div>
+        <div><div class="metric-num" style="color:var(--red);">{{ self_rekap.lupa }}</div><div class="td-muted" style="font-size:.72rem;">Lupa Absen</div></div>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+  {% if self_cuti %}
+  <div class="col-12 col-md-4">
+    <div class="card p-3 h-100">
+      <div class="td-muted" style="font-size:.76rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;">
+        <i class="bi bi-airplane"></i> Sisa Cuti Saya
+      </div>
+      <div class="d-flex gap-3 mt-2 flex-wrap">
+        <div><div class="metric-num">{{ self_cuti.get('sisa', self_cuti.get('saldo', '-')) }}</div><div class="td-muted" style="font-size:.72rem;">Hari tersisa</div></div>
+        {% if self_cuti.get('terpakai') is not none %}
+        <div><div class="metric-num" style="color:var(--muted);">{{ self_cuti.terpakai }}</div><div class="td-muted" style="font-size:.72rem;">Terpakai</div></div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  {% endif %}
+  <div class="col-12 col-md-4">
+    <div class="card p-3 h-100 d-flex flex-column justify-content-between">
+      <div class="td-muted" style="font-size:.76rem;font-weight:600;text-transform:uppercase;letter-spacing:.04em;">
+        <i class="bi bi-receipt"></i> Slip Gaji
+      </div>
+      <div class="td-muted mt-2" style="font-size:.78rem;">Unduh slip gaji bulan berjalan (PDF).</div>
+      <a href="{{ url_for('slip_gaji_saya') }}" class="btn-accent mt-3 justify-content-center">
+        <i class="bi bi-download"></i> Unduh Slip Gaji
+      </a>
+    </div>
+  </div>
+</div>
+{% endif %}
+
 {% if semua_jadwal %}
 <div class="card p-4 mb-4">
 

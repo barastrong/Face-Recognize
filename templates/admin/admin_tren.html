@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% block title %}Tren & Disiplin · Face ID{% endblock %}
+{% block title_short %}<i class="bi bi-graph-up-arrow me-1"></i> Tren & Disiplin{% endblock %}
+{% block content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/admin_laporan_gaji.css') }}">
+
+<style>
+  .tren-bars { display: flex; align-items: flex-end; gap: 12px; height: 200px; padding: 8px 4px 0; }
+  .tren-col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+  .tren-bar-val { font-size: .74rem; font-weight: 700; margin-bottom: 4px; color: var(--text); }
+  .tren-bar { width: 100%; max-width: 46px; background: var(--accent); border-radius: 6px 6px 0 0; min-height: 2px; transition: opacity .15s; }
+  .tren-col:hover .tren-bar { opacity: .8; }
+  .tren-bar-lbl { font-size: .72rem; color: var(--muted); margin-top: 6px; text-align: center; white-space: nowrap; }
+  .tren-legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: .74rem; color: var(--muted); margin-top: 8px; }
+  @media (max-width: 576px) {
+    .tren-bars { gap: 6px; height: 160px; }
+    .tren-bar-lbl { font-size: .62rem; }
+    .tren-bar-val { font-size: .64rem; }
+  }
+</style>
+
+<div class="page-header">
+  <div>
+    <h1><i class="bi bi-graph-up-arrow" style="color:var(--accent);"></i> Tren &amp; Disiplin Karyawan</h1>
+    <div class="page-sub">Tren kehadiran bulanan, peringkat disiplin otomatis, dan deteksi anomali</div>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    <a href="{{ url_for('admin_tren_pdf', dari=tgl_awal, sampai=tgl_akhir, divisi=divisi or None) }}"
+       class="btn-accent"><i class="bi bi-file-earmark-pdf"></i> Export PDF</a>
+  </div>
+</div>
+
+<div class="card p-3 mb-4">
+  <form method="GET" id="tren-filter">
+    <div class="row g-3 align-items-end">
+      <div class="col-12 col-sm-3">
+        <label class="form-label">Dari bulan</label>
+        <input class="form-input" type="date" name="dari" value="{{ tgl_awal }}"
+               onchange="document.getElementById('tren-filter').submit()">
+      </div>
+      <div class="col-12 col-sm-3">
+        <label class="form-label">Sampai tanggal</label>
+        <input class="form-input" type="date" name="sampai" value="{{ tgl_akhir }}"
+               onchange="document.getElementById('tren-filter').submit()">
+      </div>
+      <div class="col-12 col-sm-3">
+        <label class="form-label">Divisi (peringkat &amp; anomali)</label>
+        <select class="form-input" name="divisi" onchange="document.getElementById('tren-filter').submit()">
+          <option value="">Semua Divisi</option>
+          {% for d in semua_divisi %}
+          <option value="{{ d }}" {% if divisi == d %}selected{% endif %}>{{ d }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="col-12 col-sm-3">
+        <button class="btn-accent w-100 justify-content-center" type="submit">
+          <i class="bi bi-funnel"></i> Terapkan
+        </button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<!-- Tren bulanan -->
+<div class="card p-4 mb-4">
+  <div class="card-header-custom">
+    <div class="card-title-text"><i class="bi bi-bar-chart-line"></i> Tren Kehadiran Bulanan</div>
+  </div>
+  {% if tren.bulan %}
+  <div class="tren-bars" role="img" aria-label="Grafik kehadiran bulanan">
+    {% for b in tren.bulan %}
+    <div class="tren-col" title="{{ b.label }}: {{ b.hadir }} hadir, {{ b.terlambat }} terlambat, {{ b.lupa }} lupa absen">
+      <div class="tren-bar-val">{{ b.hadir }}</div>
+      <div class="tren-bar" style="height: {{ ((b.hadir / (tren.max_hadir or 1)) * 100) | round(1) }}%;"></div>
+      <div class="tren-bar-lbl">{{ b.label }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="tren-legend">
+    <span><i class="bi bi-square-fill" style="color:var(--accent);"></i> Jumlah kehadiran (check-in) per bulan</span>
+  </div>
+  <div class="table-wrap mt-4">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Bulan</th><th>Hadir</th><th>Tepat Waktu</th><th>Terlambat</th>
+          <th>Lupa Absen</th><th>Pulang Awal</th><th>Anomali</th><th>Izin/Sakit</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for b in tren.bulan %}
+        <tr>
+          <td><strong>{{ b.label }}</strong></td>
+          <td class="td-num">{{ b.hadir }}</td>
+          <td class="td-num c-green">{{ b.tepat }}</td>
+          <td class="td-num">{% if b.terlambat %}<span class="c-red">{{ b.terlambat }}</span>{% else %}0{% endif %}</td>
+          <td class="td-num">{% if b.lupa %}<span class="c-red">{{ b.lupa }}</span>{% else %}0{% endif %}</td>
+          <td class="td-num">{{ b.pulang_awal }}</td>
+          <td class="td-num">{{ b.anomali }}</td>
+          <td class="td-num">{{ b.izin }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="td-muted text-center py-4">Belum ada data absensi pada rentang tanggal ini.</div>
+  {% endif %}
+</div>
+
+<!-- Peringkat disiplin -->
+<div class="card p-4 mb-4">
+  <div class="card-header-custom">
+    <div class="card-title-text"><i class="bi bi-trophy"></i> Peringkat Disiplin Karyawan</div>
+  </div>
+  <div class="info-banner mb-3">
+    <i class="bi bi-info-circle"></i>
+    <span>Skor disiplin = 100 − 2×terlambat − 5×lupa absen − 1×pulang awal − 3×anomali jadwal (minimal 0).
+      Predikat: Baik ≥ 90, Cukup ≥ 75, Perlu Pembinaan &lt; 75.</span>
+  </div>
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Peringkat</th><th>Nama Karyawan</th><th>Divisi</th><th>Hadir</th>
+          <th>Terlambat</th><th>Lupa Absen</th><th>Pulang Awal</th><th>Anomali</th>
+          <th>Skor</th><th>Predikat</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for d in tren.peringkat %}
+        <tr>
+          <td class="td-num"><strong>#{{ d.no }}</strong></td>
+          <td><strong>{{ d.nama }}</strong><br><span class="td-muted" style="font-size:.74rem;">{{ d.nip }}</span></td>
+          <td class="td-muted">{{ d.divisi }}</td>
+          <td class="td-num">{{ d.hadir }}</td>
+          <td class="td-num">{{ d.terlambat }}</td>
+          <td class="td-num">{{ d.lupa }}</td>
+          <td class="td-num">{{ d.pulang_awal }}</td>
+          <td class="td-num">{{ d.anomali }}</td>
+          <td class="td-num"><strong>{{ d.skor }}</strong></td>
+          <td>
+            {% if d.predikat == 'Baik' %}
+            <span class="status-badge bg-green-soft">{{ d.predikat }}</span>
+            {% elif d.predikat == 'Cukup' %}
+            <span class="status-badge" style="background:rgba(245,158,11,.12);color:var(--amber);">{{ d.predikat }}</span>
+            {% else %}
+            <span class="status-badge" style="background:rgba(239,68,68,.12);color:var(--red);">{{ d.predikat }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% else %}
+        <tr><td colspan="10" class="text-center td-muted" style="padding:30px;">Tidak ada data karyawan pada filter ini.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- Deteksi anomali -->
+<div class="card p-4">
+  <div class="card-header-custom">
+    <div class="card-title-text"><i class="bi bi-exclamation-triangle"></i> Deteksi Anomali Kehadiran</div>
+  </div>
+  <div class="page-sub mb-3">Rule-based: sering lupa absen pulang (≥2x), sering terlambat (≥2x dan ≥25% kehadiran),
+    anomali jadwal ≥2x, atau kehadiran ≤2 hari pada periode ini.</div>
+  {% if tren.anomali %}
+  <div class="table-wrap">
+    <table class="data-table">
+      <thead>
+        <tr><th>Nama Karyawan</th><th>Divisi</th><th>Hadir</th><th>Skor</th><th>Temuan</th></tr>
+      </thead>
+      <tbody>
+        {% for d in tren.anomali %}
+        <tr>
+          <td><strong>{{ d.nama }}</strong><br><span class="td-muted" style="font-size:.74rem;">{{ d.nip }}</span></td>
+          <td class="td-muted">{{ d.divisi }}</td>
+          <td class="td-num">{{ d.hadir }}</td>
+          <td class="td-num"><strong>{{ d.skor }}</strong></td>
+          <td>
+            {% for c in d.catatan %}
+            <span class="status-badge" style="background:rgba(239,68,68,.1);color:var(--red);margin:2px 4px 2px 0;display:inline-block;">{{ c }}</span>
+            {% endfor %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="td-muted text-center py-4"><i class="bi bi-check-circle" style="color:var(--green);"></i> Tidak ada anomali terdeteksi pada periode ini.</div>
+  {% endif %}
+</div>
+{% endblock %}

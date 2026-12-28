@@ -153,6 +153,56 @@
       var dropdown = document.getElementById('notif-dropdown');
       var list = document.getElementById('notif-list');
       var readAll = document.getElementById('notif-read-all');
+      var enableBtn = document.getElementById('notif-enable');
+      var seenIds = null;
+
+      // ponytail: notifikasi browser hanya saat tab terbuka (polling 30 dtk);
+      // butuh Web Push + VAPID kalau harus masuk saat tab ditutup.
+      function updateEnableBtn() {
+        if (!enableBtn) return;
+        if (!('Notification' in window)) { enableBtn.style.display = 'none'; return; }
+        if (Notification.permission === 'granted') {
+          enableBtn.textContent = 'Notifikasi browser aktif';
+          enableBtn.disabled = true;
+          enableBtn.style.opacity = '.6';
+        } else if (Notification.permission === 'denied') {
+          enableBtn.textContent = 'Notifikasi browser diblokir';
+          enableBtn.disabled = true;
+          enableBtn.style.opacity = '.6';
+        }
+      }
+      if (enableBtn) {
+        updateEnableBtn();
+        enableBtn.addEventListener('click', function () {
+          Notification.requestPermission().then(updateEnableBtn);
+        });
+      }
+
+      function notifyNew(items) {
+        if (!('Notification' in window) || Notification.permission !== 'granted') return;
+        if (seenIds === null) {
+          seenIds = {};
+          items.forEach(function (n) { seenIds[n.id] = true; });
+          return;
+        }
+        items.forEach(function (n) {
+          if (seenIds[n.id]) return;
+          seenIds[n.id] = true;
+          if (n.dibaca) return;
+          try {
+            var notif = new Notification(n.judul || 'Notifikasi', {
+              body: n.pesan || '',
+              icon: '/static/icons/icon-192.png',
+              tag: 'notif-' + n.id
+            });
+            notif.onclick = function () {
+              window.focus();
+              if (n.link) window.location.href = n.link;
+              notif.close();
+            };
+          } catch (e) { }
+        });
+      }
 
       function postRead(id) {
         return fetch('/api/notifikasi/baca', {
@@ -212,7 +262,7 @@
       function load() {
         fetch('/api/notifikasi')
           .then(function (r) { return r.json(); })
-          .then(render)
+          .then(function (data) { render(data); notifyNew(data.items || []); })
           .catch(function () { });
       }
 
@@ -234,4 +284,10 @@
       load();
       setInterval(load, 30000);
     })();
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('/sw.js').catch(function () { });
+      });
+    }
   

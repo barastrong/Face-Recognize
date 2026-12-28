@@ -6,6 +6,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="csrf-token" content="{{ csrf_token() }}">
   <title>{% block title %}Face ID Absensi{% endblock %}</title>
+  <link rel="manifest" href="{{ url_for('static', filename='manifest.json') }}">
+  <meta name="theme-color" content="#4f46e5">
+  <link rel="icon" type="image/png" href="{{ url_for('static', filename='icons/icon-192.png') }}">
+  <link rel="apple-touch-icon" href="{{ url_for('static', filename='icons/icon-192.png') }}">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Face ID">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -87,6 +93,10 @@
       <a href="{{ url_for('admin_laporan') }}"
         class="nav-link {% if request.endpoint == 'admin_laporan' %}active{% endif %}" onclick="closeSidebar()">
         <span class="nav-icon"><i class="bi bi-bar-chart-line"></i></span> Laporan
+      </a>
+      <a href="{{ url_for('admin_tren') }}"
+        class="nav-link {% if request.endpoint in ['admin_tren','admin_tren_pdf'] %}active{% endif %}" onclick="closeSidebar()">
+        <span class="nav-icon"><i class="bi bi-graph-up-arrow"></i></span> Tren &amp; Disiplin
       </a>
       <a href="{{ url_for('admin_users') }}"
         class="nav-link {% if request.endpoint == 'admin_users' %}active{% endif %}" onclick="closeSidebar()">
@@ -194,9 +204,12 @@
             <span id="notif-badge" style="display:none;position:absolute;top:-6px;right:-6px;background:var(--red);color:#fff;font-size:.62rem;font-weight:700;border-radius:10px;min-width:18px;height:18px;line-height:18px;padding:0 4px;text-align:center;">0</span>
           </button>
           <div id="notif-dropdown" style="display:none;position:absolute;right:0;top:44px;width:320px;max-height:400px;overflow-y:auto;background:var(--surface);border:1px solid var(--border);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.35);z-index:200;">
-            <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--border);">
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--border);gap:8px;flex-wrap:wrap;">
               <strong style="font-size:.82rem;">Notifikasi</strong>
-              <button type="button" id="notif-read-all" style="background:none;border:none;color:var(--accent);font-size:.72rem;cursor:pointer;padding:0;">Tandai semua dibaca</button>
+              <div style="display:flex;align-items:center;gap:10px;">
+                <button type="button" id="notif-enable" style="background:none;border:none;color:var(--accent);font-size:.72rem;cursor:pointer;padding:0;">Aktifkan notifikasi browser</button>
+                <button type="button" id="notif-read-all" style="background:none;border:none;color:var(--accent);font-size:.72rem;cursor:pointer;padding:0;">Tandai semua dibaca</button>
+              </div>
             </div>
             <div id="notif-list" style="padding:6px;"></div>
           </div>

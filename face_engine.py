@@ -1,4 +1,4 @@
-import os, pickle, json, re
+﻿import os, pickle, json, re
 from pathlib import Path
 from datetime import datetime, date, time, timedelta
 
@@ -2771,3 +2771,88 @@ def get_jadwal_grup_4minggu(karyawan_id: int) -> list:
     except Exception as e:
         print(f'[ERROR] get_jadwal_grup_4minggu: {e}')
         return []
+
+def get_tren_kehadiran(tgl_awal: str, tgl_akhir: str, divisi: str = None) -> dict:
+    """Agregasi tren kehadiran bulanan + skor disiplin + deteksi anomali (rule-based).
+
+    ponytail: heuristik skor & anomali sederhana (bobot konstan); kalibrasi ulang
+    kalau data historisnya sudah cukup untuk model statistik.
+    """
+    rows = get_absensi_range(tgl_awal, tgl_akhir)
+    izin = get_izin_sakit_list(tgl_awal=tgl_awal, tgl_akhir=tgl_akhir)
+    nama_bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
+
+    def _bulan_kosong(bl):
+        return {'bulan': bl, 'hadir': 0, 'tepat': 0, 'terlambat': 0,
+                'lupa': 0, 'pulang_awal': 0, 'anomali': 0, 'izin': 0}
+
+    bulan = {}
+    for iz in izin:
+        bl = str(iz.get('tanggal') or '')[:7]
+        if bl:
+            bulan.setdefault(bl, _bulan_kosong(bl))['izin'] += 1
+
+    per_k = {}
+
+    def _hitung(bl, r):
+        b = bulan.setdefault(bl, _bulan_kosong(bl))
+        k = per_k.setdefault(r['nip'], {'nip': r['nip'], 'nama': r['nama'],
+                                         'divisi': r['divisi'] or '-', 'hadir': 0,
+                                         'tepat': 0, 'terlambat': 0, 'lupa': 0,
+                                         'pulang_awal': 0, 'anomali': 0})
+        for d in (b, k):
+            d['hadir'] += 1
+        st = r.get('status') or ''
+        if st == 'Tepat Waktu':
+            b['tepat'] += 1; k['tepat'] += 1
+        elif st.startswith('Terlambat'):
+            b['terlambat'] += 1; k['terlambat'] += 1
+        elif st == 'Anomali Jadwal':
+            b['anomali'] += 1; k['anomali'] += 1
+        if r.get('lupa_absen'):
+            b['lupa'] += 1; k['lupa'] += 1
+        if r.get('pulang_awal'):
+            b['pulang_awal'] += 1; k['pulang_awal'] += 1
+
+    for r in rows:
+        _hitung(str(r.get('tanggal') or '')[:7], r)
+
+    bulan_list = []
+    for bl in sorted(bulan.keys()):
+        b = bulan[bl]
+        if not b.get('hadir') and not b.get('izin'):
+            continue
+        try:
+            y, m = bl.split('-')
+            b['label'] = f"{nama_bulan[int(m) - 1]} {y}"
+        except Exception:
+            b['label'] = bl
+        bulan_list.append(b)
+    max_hadir = max([b.get('hadir', 0) for b in bulan_list] or [0])
+
+    peringkat = []
+    for k in per_k.values():
+        k['skor'] = max(0, 100 - 2 * k['terlambat'] - 5 * k['lupa']
+                        - 1 * k['pulang_awal'] - 3 * k['anomali'])
+        k['predikat'] = 'Baik' if k['skor'] >= 90 else ('Cukup' if k['skor'] >= 75 else 'Perlu Pembinaan')
+        catatan = []
+        if k['lupa'] >= 2:
+            catatan.append(f"{k['lupa']}x lupa absen pulang")
+        if k['terlambat'] >= 2 and k['terlambat'] >= 0.25 * k['hadir']:
+            catatan.append(f"Sering terlambat ({k['terlambat']}x)")
+        if k['anomali'] >= 2:
+            catatan.append(f"{k['anomali']}x anomali jadwal")
+        if k['hadir'] <= 2:
+            catatan.append(f"Kehadiran rendah ({k['hadir']} hari)")
+        k['catatan'] = catatan
+        peringkat.append(k)
+    if divisi:
+        peringkat = [k for k in peringkat if k['divisi'] == divisi]
+    peringkat.sort(key=lambda x: (-x['skor'], -x['hadir'], x['nama'] or ''))
+    for i, k in enumerate(peringkat, 1):
+        k['no'] = i
+    anomali = sorted([k for k in peringkat if k['catatan']],
+                     key=lambda x: (x['skor'], -len(x['catatan']), x['nama'] or ''))
+
+    return {'bulan': bulan_list, 'peringkat': peringkat,
+            'anomali': anomali, 'max_hadir': max_hadir}

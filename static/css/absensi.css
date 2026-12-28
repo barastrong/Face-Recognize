@@ -1,8 +1,10 @@
+.scan-layout { display: grid; gap: 18px; grid-template-columns: minmax(0, 680px); justify-content: center; }
+  @media (max-width: 576px) { .scan-layout { gap: 12px; } .cam-topbar { flex-wrap: wrap; gap: 6px; } .btn-switch { font-size: .74rem; padding: 6px 8px; } }
   /* ── Scan layout ── */
   /* Camera */
   .cam-wrap {
     position: relative; width: 100%; aspect-ratio: 16/9;
-    background: #f8fafc; border-radius: 14px; overflow: hidden;
+    background: var(--surface2); border-radius: 14px; overflow: hidden;
   }
   #video, #result-img {
     position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
@@ -28,7 +30,7 @@
     color: var(--muted); font-size: .76rem; cursor: pointer;
     transition: background .15s, color .15s;
   }
-  .btn-switch:hover { background: rgba(255,255,255,.05); color: var(--text); }
+  .btn-switch:hover { background: rgba(15,23,42,.06); color: var(--text); }
   #btn-mirror { display: inline-flex; }
 
   /* Warnings / info bars */
@@ -42,7 +44,7 @@
   .loc-bar {
     display: flex; align-items: flex-start; gap: 8px;
     padding: 9px 12px; border-radius: 9px; margin-bottom: 12px;
-    background: var(--surface2, #1a1e32); border: 1px solid var(--border);
+    background: var(--surface2); border: 1px solid var(--border);
     font-size: .77rem; color: var(--muted); transition: border-color .3s;
   }
   .loc-bar.loc-ready { border-color: rgba(108,99,255,.4); color: var(--text); }
@@ -106,7 +108,7 @@
     cursor: pointer; transition: background .15s, color .15s;
   }
   .btn-change-photo.show { display: flex; }
-  .btn-change-photo:hover { background: rgba(255,255,255,.04); color: var(--text); }
+  .btn-change-photo:hover { background: rgba(15,23,42,.05); color: var(--text); }
 
   /* Tipe toggle */
   .tipe-toggle { display: flex; gap: 8px; margin-bottom: 16px; }
@@ -138,12 +140,12 @@
     transition: background .15s;
   }
   #btn-reset.show { display: flex; }
-  #btn-reset:hover { background: rgba(255,255,255,.04); }
+  #btn-reset:hover { background: rgba(15,23,42,.05); }
 
   /* Status box (dipakai untuk state idle/loading saja — hasil akhir pakai popup) */
   #status-box {
     margin-top: 15px; padding: 14px 15px; border-radius: 11px;
-    border: 1.5px solid var(--border); background: rgba(255,255,255,.02);
+    border: 1.5px solid var(--border); background: rgba(15,23,42,.02);
     display: flex; align-items: flex-start; gap: 12px; min-height: 70px;
     transition: border-color .3s;
   }
@@ -170,7 +172,7 @@
   .absen-popup-backdrop.show { display: flex; animation: popupFade .18s ease; }
   @keyframes popupFade { from { opacity: 0; } to { opacity: 1; } }
   .absen-popup {
-    width: 100%; max-width: 340px; background: var(--surface, #12162a);
+    width: 100%; max-width: 340px; background: var(--surface);
     border: 1.5px solid var(--border); border-radius: 18px;
     padding: 28px 24px 22px; text-align: center;
     box-shadow: 0 24px 60px rgba(0,0,0,.4);
@@ -193,7 +195,7 @@
     display: flex; align-items: flex-start; gap: 5px; justify-content: center; text-align: left;
   }
   .absen-popup-bar {
-    height: 3px; border-radius: 3px; background: rgba(255,255,255,.08);
+    height: 3px; border-radius: 3px; background: rgba(15,23,42,.10);
     margin-top: 18px; overflow: hidden;
   }
   .absen-popup-bar-fill {
@@ -209,7 +211,7 @@
     color: var(--text); font-size: .85rem; font-weight: 600; cursor: pointer;
     transition: background .15s;
   }
-  .absen-popup-close:hover { background: rgba(255,255,255,.05); }
+  .absen-popup-close:hover { background: rgba(15,23,42,.06); }
 
   .shift-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 18px; }
   .shift-opt {
@@ -227,7 +229,7 @@
   .stats-row { display: flex; gap: 10px; margin-bottom: 16px; }
   .stat-pill {
     flex: 1; text-align: center; padding: 12px 8px;
-    border-radius: 10px; background: rgba(255,255,255,.03);
+    border-radius: 10px; background: rgba(15,23,42,.03);
     border: 1px solid var(--border);
   }
   .stat-num { font-size: 1.35rem; font-weight: 700; line-height: 1.1; }
@@ -237,7 +239,7 @@
   .absen-item {
     display: flex; align-items: center; gap: 9px;
     padding: 9px 11px; border-radius: 9px; margin-bottom: 5px;
-    background: rgba(255,255,255,.025); border: 1px solid var(--border);
+    background: rgba(15,23,42,.025); border: 1px solid var(--border);
   }
   .absen-nama  { font-size: .85rem; font-weight: 600; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .absen-waktu { font-size: .75rem; color: var(--muted); flex-shrink: 0; font-variant-numeric: tabular-nums; }

@@ -46,6 +46,7 @@ from face_engine import (
     assess_face_quality, frame_signature,
     get_lokasi_list, get_nearest_lokasi, tambah_lokasi, edit_lokasi, hapus_lokasi,
     get_notifikasi, jumlah_notif_belum_dibaca, tandai_notifikasi_dibaca, kirim_pengingat_absensi,
+    get_tren_kehadiran,
 )
 
 load_dotenv()
@@ -163,6 +164,15 @@ def decode_b64_image(b64_str: str) -> np.ndarray:
 def bgr_to_b64(img_bgr: np.ndarray) -> str:
     _, buf = cv2.imencode(".jpg", img_bgr, [cv2.IMWRITE_JPEG_QUALITY, 85])
     return "data:image/jpeg;base64," + base64.b64encode(buf).decode()
+
+@app.route("/sw.js")
+def service_worker():
+    resp = send_file(os.path.join(app.static_folder, "sw.js"),
+                     mimetype="application/javascript")
+    resp.headers["Cache-Control"] = "no-cache"
+    resp.headers["Service-Worker-Allowed"] = "/"
+    return resp
+
 
 @app.route("/health")
 def health():
@@ -1708,6 +1718,136 @@ def admin_export_gaji():
                      mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
 
 
+@app.route('/admin/laporan-gaji/export-csv')
+@admin_required
+def admin_export_gaji_csv():
+    tgl_awal  = request.args.get('dari',   _default_rentang_gaji())
+    tgl_akhir = request.args.get('sampai', date.today().isoformat())
+    data = get_laporan_gaji(tgl_awal, tgl_akhir)
+    kolom = [
+        ('No', 'no'), ('Nama Karyawan', 'nama'), ('Divisi/Jabatan', 'divisi'),
+        ('Gaji Pokok/Hari', 'gaji_harian'), ('Masuk', 'masuk'),
+        ('Izin/Sakit', 'izin_sakit'), ('Lupa Absen', 'lupa_absen'),
+        ('Telat/Pulang Cepat', 'terlambat'), ('Lembur (Jam)', 'lembur_jam'),
+        ('Gaji Kotor', 'gaji_kotor'), ('Potongan Lupa Absen', 'potongan_lupa'),
+        ('Potongan Terlambat', 'potongan_terlambat'), ('Lembur', 'bonus_lembur'),
+        ('Bonus Bulanan', 'bonus_bulanan'), ('Total Terima', 'total_terima'),
+    ]
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow([h for h, _ in kolom])
+    for d in data:
+        w.writerow([d.get(k, '') for _, k in kolom])
+    return send_file(io.BytesIO(buf.getvalue().encode('utf-8-sig')),
+                     as_attachment=True, mimetype='text/csv',
+                     download_name=f'gaji_{tgl_awal}_{tgl_akhir}.csv')
+
+
+# ── Admin Tren Kehadiran & Disiplin ──────────────────────────────────────────
+
+def _tren_params():
+    today = date.today()
+    def _p(v):
+        try:
+            return datetime.strptime(v or '', '%Y-%m-%d').date()
+        except ValueError:
+            return None
+    sampai = _p(request.args.get('sampai')) or today
+    y, m = today.year, today.month - 5
+    while m <= 0:
+        m += 12; y -= 1
+    dari = _p(request.args.get('dari')) or date(y, m, 1)
+    if dari > sampai:
+        dari, sampai = sampai, dari
+    divisi = (request.args.get('divisi') or '').strip() or None
+    return dari.isoformat(), sampai.isoformat(), divisi
+
+
+def _tren_data(dari, sampai, divisi):
+    tren = get_tren_kehadiran(dari, sampai)
+    semua_divisi = sorted({d['divisi'] for d in tren['peringkat']
+                           if d['divisi'] and d['divisi'] != '-'})
+    if divisi:
+        tren['peringkat'] = [d for d in tren['peringkat'] if d['divisi'] == divisi]
+        tren['anomali'] = [d for d in tren['anomali'] if d['divisi'] == divisi]
+        for i, d in enumerate(tren['peringkat'], 1):
+            d['no'] = i
+    return tren, semua_divisi
+
+
+@app.route('/admin/tren')
+@admin_required
+def admin_tren():
+    dari, sampai, divisi = _tren_params()
+    tren, semua_divisi = _tren_data(dari, sampai, divisi)
+    return render_template('admin/admin_tren.html', tren=tren,
+        tgl_awal=dari, tgl_akhir=sampai, divisi=divisi or '',
+        semua_divisi=semua_divisi)
+
+
+@app.route('/admin/tren/pdf')
+@admin_required
+def admin_tren_pdf():
+    from reportlab.lib.pagesizes import A4, landscape
+    from reportlab.lib import colors
+    from reportlab.lib.styles import getSampleStyleSheet
+    from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer
+
+    dari, sampai, divisi = _tren_params()
+    tren, _ = _tren_data(dari, sampai, divisi)
+    styles = getSampleStyleSheet()
+    small = styles['Normal'].clone('small')
+    small.fontSize = 7.5
+    small.leading = 9
+
+    def _tbl(head, rows, widths):
+        t = Table([head] + rows, colWidths=widths, repeatRows=1)
+        t.setStyle(TableStyle([
+            ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#4f46e5')),
+            ('TEXTCOLOR', (0, 0), (-1, 0), colors.white),
+            ('FONTSIZE', (0, 0), (-1, -1), 8),
+            ('GRID', (0, 0), (-1, -1), 0.4, colors.HexColor('#d8dde8')),
+            ('ROWBACKGROUNDS', (0, 1), (-1, -1), [colors.white, colors.HexColor('#f6f7fb')]),
+            ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
+        ]))
+        return t
+
+    bulan_rows = [[b['label'], b['hadir'], b['tepat'], b['terlambat'],
+                   b['lupa'], b['pulang_awal'], b['anomali'], b['izin']]
+                  for b in tren['bulan']]
+    rank_rows = [[d['no'], d['nama'], d['divisi'], d['hadir'], d['terlambat'],
+                  d['lupa'], d['skor'], d['predikat']] for d in tren['peringkat']]
+    anom_rows = [[d['nama'], d['divisi'], d['skor'],
+                  Paragraph('; '.join(d['catatan']), small)]
+                 for d in tren['anomali']]
+
+    story = [
+        Paragraph('Laporan Tren Kehadiran & Disiplin Karyawan', styles['Title']),
+        Paragraph(f"Periode {dari} s/d {sampai}" + (f" · Divisi: {divisi}" if divisi else ''),
+                  styles['Normal']),
+        Spacer(1, 10),
+        Paragraph('Tren Bulanan', styles['Heading3']),
+        _tbl(['Bulan', 'Hadir', 'Tepat', 'Terlambat', 'Lupa Absen', 'Pulang Awal', 'Anomali', 'Izin/Sakit'],
+             bulan_rows, [110, 60, 60, 75, 75, 75, 65, 75]),
+        Spacer(1, 12),
+        Paragraph('Peringkat Disiplin', styles['Heading3']),
+        _tbl(['No', 'Nama', 'Divisi', 'Hadir', 'Terlambat', 'Lupa', 'Skor', 'Predikat'],
+             rank_rows, [35, 190, 130, 55, 70, 55, 55, 110]),
+        Spacer(1, 12),
+        Paragraph('Deteksi Anomali', styles['Heading3']),
+        _tbl(['Nama', 'Divisi', 'Skor', 'Catatan'],
+             anom_rows or [['-', '-', '-', 'Tidak ada anomali terdeteksi']],
+             [170, 120, 50, 400]),
+    ]
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(buf, pagesize=landscape(A4),
+                            leftMargin=24, rightMargin=24, topMargin=24, bottomMargin=24)
+    doc.build(story)
+    buf.seek(0)
+    return send_file(buf, as_attachment=True, mimetype='application/pdf',
+                     download_name=f'tren_kehadiran_{dari}_{sampai}.pdf')
+
+
 # ── Admin Koreksi Absensi ──────────────────────────────────────────────────────────
 @app.route('/admin/koreksi-absensi')
 @admin_required
@@ -2147,11 +2287,57 @@ def user_dashboard():
         })
 
     periode = today.strftime('%B %Y')
+
+    self_rekap = None
+    self_cuti = None
+    if session.get('user_id') and session.get('nip'):
+        kid = _current_karyawan_id()
+        if kid:
+            awal_bulan = today.replace(day=1).isoformat()
+            rows_self = [r for r in get_absensi_range(awal_bulan, today.isoformat())
+                         if r['nip'] == session.get('nip')]
+            self_rekap = {
+                'hadir': len(rows_self),
+                'terlambat': sum(1 for r in rows_self
+                                 if (r.get('status') or '').startswith('Terlambat')),
+                'lupa': sum(1 for r in rows_self if r.get('lupa_absen')),
+            }
+            self_cuti = next((s for s in get_saldo_cuti_list()
+                              if str(s.get('karyawan_id')) == str(kid)
+                              or s.get('nip') == session.get('nip')), None)
+
     return render_template('dashboard.html',
         semua_jadwal=semua_jadwal,
         periode=periode,
-        all_shifts=get_shift_list()
+        all_shifts=get_shift_list(),
+        self_rekap=self_rekap,
+        self_cuti=self_cuti,
     )
+
+
+@app.route('/slip-gaji-saya')
+@login_required
+def slip_gaji_saya():
+    kid = _current_karyawan_id()
+    today = date.today()
+    tgl_awal = request.args.get('dari') or today.replace(day=1).isoformat()
+    tgl_akhir = request.args.get('sampai') or today.isoformat()
+    if not kid:
+        flash('Akun Anda belum terhubung ke data karyawan.', 'danger')
+        return redirect(url_for('user_dashboard'))
+    data = get_laporan_gaji(tgl_awal, tgl_akhir)
+    row = next((d for d in data if str(d['karyawan_id']) == str(kid)), None)
+    if not row:
+        flash('Belum ada data gaji untuk periode ini.', 'danger')
+        return redirect(url_for('user_dashboard'))
+    try:
+        pdf_buf = build_slip_gaji_pdf(row, tgl_awal, tgl_akhir, no=row['no'])
+    except Exception as e:
+        flash(f'Gagal membuat PDF: {e}', 'danger')
+        return redirect(url_for('user_dashboard'))
+    filename = f"slip_gaji_{row['nama'].replace(' ', '_')}_{tgl_awal}_{tgl_akhir}.pdf"
+    return send_file(pdf_buf, as_attachment=True,
+                     download_name=filename, mimetype='application/pdf')
 
 
 # ── Admin Grup Shift ──────────────────────────────────────────────────────

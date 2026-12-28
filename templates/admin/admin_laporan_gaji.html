@@ -34,6 +34,10 @@
              class="btn-ghost flex-fill justify-content-center">
             <i class="bi bi-download"></i> Export Excel
           </a>
+          <a href="{{ url_for('admin_export_gaji_csv', dari=tgl_awal, sampai=tgl_akhir) }}"
+             class="btn-ghost flex-fill justify-content-center">
+            <i class="bi bi-filetype-csv"></i> Export CSV
+          </a>
         </div>
       </div>
     </div>
