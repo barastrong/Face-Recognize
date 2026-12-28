@@ -3,6 +3,7 @@
   let uploadedDataUrl = null, stream = null, currentFacing = "user";
   const LOC_READY = new Promise(res => { function _set(v) { if (v !== null) { currentLocation = v; res(v); } } Object.defineProperty(window, '_setLocReady', { get() { return _set; } }); });
   let currentLocation = null;
+  let currentCoords = null;
   const isMobile = /Android|iPhone|iPad|iPod|CrOS/i.test(navigator.userAgent) ||
                    (/Macintosh/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const HARI  = ["Minggu","Senin","Selasa","Rabu","Kamis","Jumat","Sabtu"];
@@ -106,6 +107,7 @@
     navigator.geolocation.getCurrentPosition(
       p => {
         locationBlocked = false;
+        currentCoords = { lat: p.coords.latitude, lon: p.coords.longitude };
         document.getElementById("btn-scan").disabled = false;
         reverseGeocode(p.coords.latitude, p.coords.longitude);
         window._setLocReady(currentLocation);
@@ -113,6 +115,7 @@
       e => {
         locationBlocked = true;
         currentLocation = false;
+        currentCoords = null;
         document.getElementById("btn-scan").disabled = true;
         const msgs = {
           1: "⚠️ Izin lokasi ditolak! Aktifkan permission lokasi di browser lalu refresh halaman.",
@@ -168,6 +171,80 @@
   }
 
   function switchCamera() { startCamera(currentFacing === "user" ? "environment" : "user"); }
+
+  /* Auto-scan + beep */
+  const AUTO_KEY = "absensi_autoscan";
+  let autoScan = localStorage.getItem(AUTO_KEY) !== "0";
+  let _autoBusy = false;
+  let _beepCtx = null;
+
+  function updateAutoBtn() {
+    const b = document.getElementById("btn-autoscan");
+    if (!b) return;
+    b.innerHTML = `<i class="bi bi-radar"></i> Auto: ${autoScan ? "ON" : "OFF"}`;
+    b.style.opacity = autoScan ? "1" : ".55";
+  }
+  function toggleAutoScan() {
+    autoScan = !autoScan;
+    localStorage.setItem(AUTO_KEY, autoScan ? "1" : "0");
+    updateAutoBtn();
+  }
+  function unlockAudio() {
+    if (!_beepCtx) {
+      try { _beepCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) { return; }
+    }
+    if (_beepCtx.state === "suspended") _beepCtx.resume().catch(() => {});
+  }
+  document.addEventListener("pointerdown", unlockAudio);
+  document.addEventListener("keydown", unlockAudio);
+  function beepRecognized() {
+    unlockAudio();
+    if (!_beepCtx) return;
+    try {
+      const t = _beepCtx.currentTime;
+      const osc = _beepCtx.createOscillator(), gain = _beepCtx.createGain();
+      osc.type = "sine"; osc.frequency.value = 880;
+      gain.gain.setValueAtTime(0.25, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.25);
+      osc.connect(gain); gain.connect(_beepCtx.destination);
+      osc.start(t); osc.stop(t + 0.25);
+    } catch (_) {}
+  }
+  function autoScanBlocked() {
+    if (!autoScan || _autoBusy || locationBlocked || !currentLocation || uploadedDataUrl) return true;
+    if (document.getElementById("cam-fallback").classList.contains("show")) return true;
+    if (document.getElementById("shift-modal").classList.contains("show")) return true;
+    if (document.getElementById("absen-popup-backdrop").classList.contains("show")) return true;
+    if (document.getElementById("btn-scan").disabled) return true;
+    const v = document.getElementById("video");
+    return !v.srcObject || v.readyState < 2 || document.getElementById("result-img").style.display === "block";
+  }
+  function captureAutoFrame() {
+    const v = document.getElementById("video");
+    const c = document.createElement("canvas");
+    c.width = 400;
+    c.height = Math.round(400 * (v.videoHeight || 480) / (v.videoWidth || 640));
+    const ctx = c.getContext("2d");
+    if (currentFacing === "user") { ctx.translate(c.width, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(v, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.7);
+  }
+  async function autoScanTick() {
+    if (autoScanBlocked()) return;
+    _autoBusy = true;
+    try {
+      const resp = await fetch("/api/absen", { method: "POST", headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({ image: captureAutoFrame(), tipe: "__preview__",
+          location: formatCoordLocation(currentLocation) || null, coords: currentCoords }) });
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (!data.recognized || autoScanBlocked()) return;
+      beepRecognized();
+      await doScan();
+    } catch (_) {} finally { _autoBusy = false; }
+  }
+  updateAutoBtn();
+  setInterval(autoScanTick, 1500);
 
   if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) startCamera("user");
   else showFallback(new Error("not supported"));
@@ -242,7 +319,7 @@
       _pendingImage = b64; _pendingLoc = locPayload;
       try {
         const resp = await fetch("/api/absen", { method:"POST", headers:{"Content-Type":"application/json"},
-          body: JSON.stringify({image:b64, tipe:"__preview__", location:locPayload}) });
+          body: JSON.stringify({image:b64, tipe:"__preview__", location:locPayload, coords:currentCoords}) });
         const data = await resp.json();
         if (data.face_image) { document.getElementById("result-img").src=data.face_image; document.getElementById("result-img").style.display="block"; document.getElementById("video").style.display="none"; }
         if (data.recognized) {
@@ -277,7 +354,7 @@
   async function submitAbsen(b64, locPayload, shiftId) {
     try {
       const resp = await fetch("/api/absen", { method:"POST", headers:{"Content-Type":"application/json"},
-        body: JSON.stringify({image:b64, tipe, location:formatCoordLocation(locPayload), shift_id:shiftId}) });
+        body: JSON.stringify({image:b64, tipe, location:formatCoordLocation(locPayload), shift_id:shiftId, coords:currentCoords}) });
       const data = await resp.json();
       if (data.face_image) { document.getElementById("result-img").src=data.face_image; document.getElementById("result-img").style.display="block"; document.getElementById("video").style.display="none"; }
       if (data.recognized) {

@@ -22,11 +22,13 @@ FaceRecognize/
 │   └── admin/                 # Halaman admin
 ├── scripts/                   # Script utilitas lokal (tidak di-commit)
 │   ├── table.py               # Inisialisasi tabel MySQL
+│   ├── backup_db.py           # Backup MySQL (.sql.gz) ke data/backups/
 │   ├── get.py / update.py / delete.py
 │   └── debug_db.py, debug_login.py, dll.
 └── data/                      # Data runtime (tidak di-commit)
     ├── logs/                  # system.log, absensi.log
     ├── uploads/izin/          # Bukti surat izin/sakit
+    ├── backups/               # Hasil backup DB (14 terakhir)
     └── registered_faces/      # Foto referensi + embeddings.pkl
 ```
 
@@ -55,9 +57,9 @@ FaceRecognize/
 
 | Halaman | Fungsi |
 |---|---|
-| Absensi | Absen masuk/pulang via kamera (HP/laptop) atau upload foto, dengan validasi lokasi |
+| Absensi | Absen masuk/pulang via kamera (HP/laptop) atau upload foto, auto-scan + beep, validasi geofence lokasi |
 | Dashboard | Ringkasan kehadiran, grafik, log aktivitas |
-| Data Karyawan | Daftar, registrasi wajah (multi-foto), hapus karyawan |
+| Data Karyawan | Daftar, registrasi wajah (multi-foto), registrasi ulang wajah, import CSV, hapus karyawan |
 | Shift & Grup Shift | Atur shift, shift harian, lembur, home early |
 | Laporan | Laporan kehadiran, laporan gaji, export, potongan, bonus |
 | Izin / Sakit | Pengajuan & persetujuan dengan bukti upload |
@@ -71,6 +73,21 @@ FaceRecognize/
 | `SECRET_KEY` | Secret key Flask |
 | `FLASK_ENV` | `development` untuk mode debug |
 | `SIMILARITY_THRESH` | Ambang cosine similarity (default `0.40`) |
+| `OFFICE_LAT`, `OFFICE_LON` | Koordinat kantor untuk geofence (kosong = nonaktif) |
+| `OFFICE_RADIUS_M` | Radius maksimal absensi dalam meter (`0` = nonaktif) |
+
+## Backup Database
+
+```bash
+.venv\Scripts\python.exe scripts\backup_db.py
+```
+
+Menghasilkan `data/backups/absensi_YYYYMMDD_HHMMSS.sql.gz` dan menyimpan 14 backup terakhir.
+Jadwalkan harian dengan Windows Task Scheduler, contoh perintah:
+
+```bat
+schtasks /Create /SC DAILY /ST 23:00 /TN "Backup Absensi" /TR "\"C:\path\ke\FaceRecognize\.venv\Scripts\python.exe\" \"C:\path\ke\FaceRecognize\scripts\backup_db.py\""
+```
 
 ## Cara Kerja ML
 

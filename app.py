@@ -1,4 +1,5 @@
-import os, base64, io, json, re
+import os, base64, io, json, re, time, csv
+from collections import defaultdict, deque
 from datetime import date, timedelta, datetime
 from functools import wraps
 import socket
@@ -38,9 +39,23 @@ from face_engine import (
     get_grup_shift_list, get_grup_shift_detail, tambah_grup_shift, hapus_grup_shift,
     set_pola_grup_shift, set_anggota_grup_shift, hapus_anggota_grup_shift,
     get_jadwal_grup_4minggu,
+    haversine_m, get_geofence_config,
 )
 
 load_dotenv()
+
+# ponytail: limiter in-memory per-proses; ganti Redis/flask-limiter kalau multi-worker
+_RATE_HITS = defaultdict(deque)
+
+def _rate_limited(bucket: str, limit: int, window_s: int) -> bool:
+    now = time.monotonic()
+    q = _RATE_HITS[(bucket, request.remote_addr or "-")]
+    while q and now - q[0] > window_s:
+        q.popleft()
+    if len(q) >= limit:
+        return True
+    q.append(now)
+    return False
 
 app = Flask(__name__)
 app.secret_key = os.getenv("SECRET_KEY", "dev-secret-ganti-ini")
@@ -171,10 +186,19 @@ def login():
     if "user_id" in session:
         return redirect(url_for("index"))
     if request.method == "POST":
+        ip = request.remote_addr or "-"
+        fails = _RATE_HITS[("login", ip)]
+        now = time.monotonic()
+        while fails and now - fails[0] > 300:
+            fails.popleft()
+        if len(fails) >= 10:
+            flash("Terlalu banyak percobaan login. Coba lagi dalam 5 menit.", "danger")
+            return render_template("login.html"), 429
         email    = request.form.get("email", "").strip().lower()
         password = request.form.get("password", "")
         user = get_user_by_email(email)
         if user and check_password_hash(user["password"], password):
+            fails.clear()
             try:
                 hostname = socket.gethostname()
                 ipv4_address = socket.gethostbyname(hostname)
@@ -212,6 +236,7 @@ def login():
             if user["role"] == "admin":
                 return redirect(url_for("admin_dashboard"))
             return redirect(url_for("absensi"))
+        fails.append(time.monotonic())
         flash("Email atau password salah.", "danger")
     return render_template("login.html")
 
@@ -271,6 +296,10 @@ def api_absen():
     if tipe not in ("masuk", "pulang", "__preview__"):
         return jsonify({"error": "Tipe harus masuk atau pulang"}), 400
 
+    bucket, limit = ("absen_prev", 120) if tipe == "__preview__" else ("absen_submit", 20)
+    if _rate_limited(bucket, limit, 60):
+        return jsonify({"error": "Terlalu banyak permintaan. Coba lagi sebentar."}), 429
+
     location = data.get("location") or None
     shift_id  = data.get("shift_id") or None
     if shift_id:
@@ -287,11 +316,34 @@ def api_absen():
     face_b64     = bgr_to_b64(out_bgr)
     absen_result = {"success": False, "msg": "Wajah tidak dikenali"}
 
+    geo_msg = None
     if result["recognized"] and tipe != "__preview__":
-        absen_result = catat_absensi(
-            result["nip"], result["nama"], tipe,
-            result["confidence"], location, shift_id
-        )
+        geo = get_geofence_config()
+        if geo:
+            coords = data.get("coords") or {}
+            try:
+                lat, lon = float(coords["lat"]), float(coords["lon"])
+            except (KeyError, TypeError, ValueError):
+                lat = lon = None
+            if lat is None or lon is None:
+                geo_msg = "Koordinat GPS tidak tersedia — aktifkan izin lokasi lalu scan ulang"
+            else:
+                dist = haversine_m(lat, lon, geo[0], geo[1])
+                if dist > geo[2]:
+                    geo_msg = f"Di luar area kantor ({dist:.0f} m, maks {geo[2]:.0f} m)"
+                    _append_audit_log("absen_ditolak_geofence", {
+                        "nip": result["nip"], "nama": result["nama"], "tipe": tipe,
+                        "distance_m": round(dist), "radius_m": geo[2], "location": location,
+                    })
+
+    if result["recognized"] and tipe != "__preview__":
+        if geo_msg:
+            absen_result = {"success": False, "msg": geo_msg}
+        else:
+            absen_result = catat_absensi(
+                result["nip"], result["nama"], tipe,
+                result["confidence"], location, shift_id
+            )
     elif result["recognized"]:
         absen_result = {"success": True, "msg": "Wajah dikenali"}
 
@@ -441,6 +493,105 @@ def admin_daftar_karyawan():
         flash(result["msg"], "success" if result["success"] else "danger")
         return redirect(url_for("admin_karyawan"))
     return render_template("admin/admin_daftar.html", divisi=get_divisi_list())
+
+
+@app.route("/admin/karyawan/<int:karyawan_id>/daftar-ulang", methods=["GET", "POST"])
+@admin_required
+def admin_daftar_ulang_karyawan(karyawan_id):
+    conn = get_db_connection()
+    cur = conn.cursor()
+    cur.execute("SELECT id, nama, nip, divisi_id FROM karyawan WHERE id = %s", (karyawan_id,))
+    row = cur.fetchone()
+    cur.close(); conn.close()
+    if not row:
+        flash("Karyawan tidak ditemukan.", "danger")
+        return redirect(url_for("admin_karyawan"))
+    karyawan = {"id": row[0], "nama": row[1], "nip": row[2] or "", "divisi_id": row[3]}
+
+    if request.method == "POST":
+        nama = request.form.get("nama", "").strip() or karyawan["nama"]
+        nip = request.form.get("nip", "").strip()
+        divisi_id = request.form.get("divisi_id", type=int)
+        photos = request.files.getlist("photos")
+        if not nama or not photos:
+            flash("Nama dan foto wajib diisi.", "danger")
+            return redirect(request.url)
+        try:
+            images = [np.array(Image.open(f).convert("RGB")) for f in photos[:5]]
+        except Exception as e:
+            flash(f"Gagal membaca foto: {e}", "danger")
+            return redirect(request.url)
+        result = engine.register(nip, nama, divisi_id, images,
+                                   base_url=request.host_url.rstrip("/"),
+                                   karyawan_id=karyawan_id)
+        _append_audit_log("admin_reenroll_wajah", {
+            "karyawan_id": karyawan_id, "nip": nip, "nama": nama,
+            "success": result["success"], "message": result["msg"],
+            "by": session.get("user_id")
+        })
+        flash(result["msg"], "success" if result["success"] else "danger")
+        return redirect(url_for("admin_karyawan"))
+    return render_template("admin/admin_daftar.html", divisi=get_divisi_list(), reenroll=karyawan)
+
+
+@app.route("/admin/karyawan/import", methods=["POST"])
+@admin_required
+def admin_import_karyawan():
+    f = request.files.get("file")
+    if not f or not f.filename:
+        flash("Pilih file CSV terlebih dahulu.", "danger")
+        return redirect(url_for("admin_karyawan"))
+    try:
+        text = f.read().decode("utf-8-sig")
+    except UnicodeDecodeError:
+        flash("File harus berformat CSV UTF-8.", "danger")
+        return redirect(url_for("admin_karyawan"))
+    reader = csv.DictReader(io.StringIO(text))
+    headers = {(h or "").strip().lower(): h for h in (reader.fieldnames or [])}
+    if not {"nama", "nip", "divisi"} <= set(headers):
+        flash("Header CSV harus: nama, nip, divisi.", "danger")
+        return redirect(url_for("admin_karyawan"))
+    divisi_map = {(d["nama"] or "").strip().lower(): d["id"] for d in get_divisi_list()}
+    conn = get_db_connection()
+    cur = conn.cursor()
+    inserted = skipped = 0
+    errors = []
+    for line_no, row in enumerate(reader, start=2):
+        nama = (row.get(headers["nama"]) or "").strip()
+        nip = (row.get(headers["nip"]) or "").strip()
+        div = (row.get(headers["divisi"]) or "").strip()
+        if not nama and not nip and not div:
+            continue
+        if not nama:
+            errors.append(f"Baris {line_no}: nama kosong")
+            continue
+        if nip:
+            cur.execute("SELECT id FROM karyawan WHERE nip = %s LIMIT 1", (nip,))
+            if cur.fetchone():
+                skipped += 1
+                continue
+        div_id = None
+        if div:
+            div_id = divisi_map.get(div.lower())
+            if not div_id:
+                errors.append(f"Baris {line_no}: divisi '{div}' tidak ditemukan")
+                continue
+        cur.execute(
+            "INSERT INTO karyawan (nama, nip, divisi_id, foto_urls) VALUES (%s, %s, %s, %s)",
+            (nama, nip or None, div_id, "[]")
+        )
+        inserted += 1
+    conn.commit()
+    cur.close(); conn.close()
+    _append_audit_log("admin_import_karyawan", {
+        "inserted": inserted, "skipped": skipped, "errors": len(errors),
+        "by": session.get("user_id")
+    })
+    msg = f"Import selesai: {inserted} ditambah, {skipped} dilewati (NIP sudah ada), {len(errors)} error."
+    if errors:
+        msg += " " + "; ".join(errors[:10])
+    flash(msg, "success" if not errors else "warning")
+    return redirect(url_for("admin_karyawan"))
 
 
 @app.route("/admin/karyawan/edit/<int:karyawan_id>", methods=["POST"])

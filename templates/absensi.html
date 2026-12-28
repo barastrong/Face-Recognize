@@ -48,6 +48,9 @@
       <button class="btn-switch" id="btn-mirror" onclick="toggleMirror()" title="Balik tampilan kamera (mirror)">
         <i class="bi bi-arrow-left-right"></i> Mirror
       </button>
+      <button class="btn-switch" id="btn-autoscan" onclick="toggleAutoScan()" title="Scan otomatis saat wajah dikenali">
+        <i class="bi bi-radar"></i> Auto: ON
+      </button>
     </div>
 
     <!-- Live camera -->
@@ -142,5 +145,5 @@
   </div>
 {% endblock %}
 {% block scripts %}
-<script src="{{ url_for('static', filename='js/absensi.js', v='5') }}"></script>
+<script src="{{ url_for('static', filename='js/absensi.js', v='6') }}"></script>
 {% endblock %}

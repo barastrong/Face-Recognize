@@ -1,12 +1,13 @@
 {% extends "base.html" %}
-{% block title %}Daftarkan Karyawan · Face ID{% endblock %}
-{% block title_short %}<i class="bi bi-person-plus me-1"></i> Daftarkan Karyawan{% endblock %}
+{% block title %}{% if reenroll is defined and reenroll %}Registrasi Ulang Wajah{% else %}Daftarkan Karyawan{% endif %} · Face ID{% endblock %}
+{% block title_short %}<i class="bi bi-person-plus me-1"></i> {% if reenroll is defined and reenroll %}Registrasi Ulang Wajah{% else %}Daftarkan Karyawan{% endif %}{% endblock %}
 {% block content %}
+{% set re = reenroll if reenroll is defined else none %}
 
 <div class="page-header">
   <div>
-    <h1><i class="bi bi-person-plus" style="color:var(--accent);"></i> Daftarkan Karyawan</h1>
-    <div class="page-sub">Upload foto untuk mendaftarkan wajah karyawan baru</div>
+    <h1><i class="bi bi-person-plus" style="color:var(--accent);"></i> {% if re %}Registrasi Ulang Wajah{% else %}Daftarkan Karyawan{% endif %}</h1>
+    <div class="page-sub">{% if re %}Perbarui data &amp; foto wajah {{ re.nama }} — foto lama akan diganti{% else %}Upload foto untuk mendaftarkan wajah karyawan baru{% endif %}</div>
   </div>
   <a href="{{ url_for('admin_karyawan') }}" class="btn-ghost">
     <i class="bi bi-arrow-left"></i> Kembali
@@ -22,18 +23,20 @@
       <form method="POST" enctype="multipart/form-data">
         <div class="mb-3">
           <label class="form-label">Nama Lengkap *</label>
-          <input class="form-input" type="text" name="nama" required placeholder="cth: Budi Santoso">
+          <input class="form-input" type="text" name="nama" required placeholder="cth: Budi Santoso"
+                 value="{{ re.nama if re else '' }}">
         </div>
         <div class="mb-3">
           <label class="form-label">NIP *</label>
-          <input class="form-input" type="text" name="nip" required placeholder="cth: EMP001">
+          <input class="form-input" type="text" name="nip" required placeholder="cth: EMP001"
+                 value="{{ re.nip if re else '' }}">
         </div>
         <div class="mb-3">
           <label class="form-label">Divisi</label>
           <select class="form-input" name="divisi_id">
             <option value="">— Pilih Divisi —</option>
             {% for d in divisi %}
-            <option value="{{ d.id }}">{{ d.nama }}</option>
+            <option value="{{ d.id }}" {% if re and re.divisi_id == d.id %}selected{% endif %}>{{ d.nama }}</option>
             {% endfor %}
           </select>
           {% if not divisi %}
@@ -52,7 +55,7 @@
           </div>
         </div>
         <button class="btn-accent w-100 justify-content-center" type="submit">
-          <i class="bi bi-save"></i> Simpan &amp; Daftarkan
+          <i class="bi bi-save"></i> {% if re %}Simpan &amp; Perbarui Wajah{% else %}Simpan &amp; Daftarkan{% endif %}
         </button>
       </form>
     </div>

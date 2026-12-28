@@ -25,6 +25,25 @@ FACES_DIR         = Path("data/registered_faces")
 SIMILARITY_THRESH = float(os.getenv("SIMILARITY_THRESH", "0.40"))
 DET_SIZE          = (640, 640)
 
+
+def haversine_m(lat1, lon1, lat2, lon2):
+    import math
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = math.radians(lat2 - lat1), math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * 6371000.0 * math.asin(math.sqrt(a))
+
+
+def get_geofence_config():
+    """(lat, lon, radius_m) atau None bila OFFICE_* belum diisi / radius 0."""
+    try:
+        lat = float(os.getenv("OFFICE_LAT") or "")
+        lon = float(os.getenv("OFFICE_LON") or "")
+        radius = float(os.getenv("OFFICE_RADIUS_M") or "0")
+    except ValueError:
+        return None
+    return (lat, lon, radius) if radius > 0 else None
+
 # MySQL — satu-satunya sumber data (user, karyawan, absensi)
 DB_HOST     = os.getenv("DB_HOST")
 DB_PORT     = os.getenv("DB_PORT")
@@ -246,27 +265,33 @@ def get_karyawan_list():
         print(f"[ERROR] get_karyawan_list: {e}")
         return []
 
-def register_karyawan_db(nip_input: str, nama: str, divisi_id, foto_urls: list = None) -> int:
+def register_karyawan_db(nip_input: str, nama: str, divisi_id, foto_urls: list = None,
+                         karyawan_id: int = None) -> int:
     import json
     foto_json = json.dumps(foto_urls or [])
     conn = get_db_connection()
-    cur  = conn.cursor()
-    cur.execute("SELECT id FROM karyawan WHERE nama = %s", (nama,))
-    row = cur.fetchone()
-    if row:
-        karyawan_id = row[0]
-        cur.execute(
-            "UPDATE karyawan SET divisi_id = %s, nip = %s, foto_urls = %s WHERE id = %s",
-            (divisi_id or None, nip_input or None, foto_json, karyawan_id)
-        )
-    else:
-        cur.execute(
-            "INSERT INTO karyawan (nama, nip, divisi_id, foto_urls) VALUES (%s, %s, %s, %s)",
-            (nama, nip_input or None, divisi_id or None, foto_json)
-        )
-        karyawan_id = cur.lastrowid
-    conn.commit()
-    cur.close(); conn.close()
+    try:
+        cur = conn.cursor()
+        if karyawan_id:
+            cur.execute(
+                "UPDATE karyawan SET nama = %s, divisi_id = %s, nip = %s, foto_urls = %s WHERE id = %s",
+                (nama, divisi_id or None, nip_input or None, foto_json, karyawan_id)
+            )
+            if cur.rowcount == 0:
+                raise ValueError("Karyawan tidak ditemukan")
+        else:
+            if nip_input:
+                cur.execute("SELECT id FROM karyawan WHERE nip = %s LIMIT 1", (nip_input,))
+                if cur.fetchone():
+                    raise ValueError("NIP sudah terdaftar — gunakan Registrasi Ulang Wajah")
+            cur.execute(
+                "INSERT INTO karyawan (nama, nip, divisi_id, foto_urls) VALUES (%s, %s, %s, %s)",
+                (nama, nip_input or None, divisi_id or None, foto_json)
+            )
+            karyawan_id = cur.lastrowid
+        conn.commit()
+    finally:
+        cur.close(); conn.close()
     return karyawan_id
 
 def delete_karyawan_db(karyawan_id: int) -> bool:
@@ -999,7 +1024,8 @@ class FaceEngine:
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
         return out
 
-    def register(self, nip: str, nama: str, divisi_id, images: list, base_url: str = "") -> dict:
+    def register(self, nip: str, nama: str, divisi_id, images: list, base_url: str = "",
+                 karyawan_id: int = None) -> dict:
         if self.app is None:
             return {"success": False, "msg": "Model belum dimuat"}
         vecs = []
@@ -1012,7 +1038,10 @@ class FaceEngine:
             return {"success": False, "msg": "Tidak ada wajah terdeteksi"}
 
         try:
-            karyawan_id = register_karyawan_db(nip, nama, divisi_id, [])
+            if karyawan_id:
+                karyawan_id = register_karyawan_db(nip, nama, divisi_id, [], karyawan_id=karyawan_id)
+            else:
+                karyawan_id = register_karyawan_db(nip, nama, divisi_id, [])
             nip_key = str(karyawan_id)
         except Exception as e:
             return {"success": False, "msg": f"Gagal daftar ke database: {e}"}
@@ -1020,12 +1049,17 @@ class FaceEngine:
         face_dir = FACES_DIR / nip_key
         face_dir.mkdir(parents=True, exist_ok=True)
         foto_urls = []
+        written = set()
         for i, img in enumerate(images[:5]):
             filename = f"ref_{i}.jpg"
             cv2.imwrite(str(face_dir / filename), self._to_bgr(img))
+            written.add(filename)
             foto_urls.append(f"{base_url}/registered_faces/{karyawan_id}/{filename}")
+        for old in face_dir.glob("ref_*.jpg"):
+            if old.name not in written:
+                old.unlink(missing_ok=True)
 
-        register_karyawan_db(nip, nama, divisi_id, foto_urls)
+        register_karyawan_db(nip, nama, divisi_id, foto_urls, karyawan_id=karyawan_id)
 
         self.embeddings[nip_key] = {"nama": nama, "vecs": vecs}
         self._save_embeddings()

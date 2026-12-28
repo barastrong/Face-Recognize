@@ -24,3 +24,5 @@ desktop.ini
 # ── Script & catatan lokal ───────────────────────────────────
 agents.md
 scripts/
+
+data/backups/
