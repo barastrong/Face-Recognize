@@ -208,20 +208,29 @@ def init_db():
 
 
 def seed_admin():
-    """Buat user login admin default di MySQL kalau belum ada."""
+    """Buat akun admin awal dari env ADMIN_EMAIL/ADMIN_PASSWORD bila belum ada."""
+    import secrets
     from werkzeug.security import generate_password_hash
     try:
+        email = (os.getenv("ADMIN_EMAIL") or "admin@local").strip().lower()
+        password = os.getenv("ADMIN_PASSWORD")
+        generated = not password
+        if generated:
+            password = secrets.token_urlsafe(12)
         conn = get_db_connection()
         cur  = conn.cursor()
-        cur.execute('SELECT id FROM `user` WHERE email = %s', ("admin@local",))
+        cur.execute('SELECT id FROM `user` WHERE email = %s', (email,))
         if cur.fetchone() is None:
             cur.execute(
                 'INSERT INTO `user` (username, email, password, role, nip, is_login, address) '
                 'VALUES (%s, %s, %s, %s, %s, %s, %s)',
-                ("admin", "admin@local", generate_password_hash("admin123"), "admin", None, False, None)
+                ("admin", email, generate_password_hash(password), "admin", None, False, None)
             )
             conn.commit()
-            print("[INFO] Akun admin default dibuat: admin@local / admin123")
+            if generated:
+                print(f"[INFO] Akun admin awal dibuat: {email} / {password}")
+            else:
+                print(f"[INFO] Akun admin awal dibuat: {email}")
         cur.close()
         conn.close()
     except Exception as e:

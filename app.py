@@ -73,7 +73,9 @@ def _rate_limited(bucket: str, limit: int, window_s: int) -> bool:
     return False
 
 app = Flask(__name__)
-app.secret_key = os.getenv("SECRET_KEY", "dev-secret-ganti-ini")
+app.secret_key = os.getenv("SECRET_KEY")
+if not app.secret_key:
+    raise RuntimeError("SECRET_KEY wajib diisi di .env")
 
 engine = FaceEngine()
 
@@ -2532,7 +2534,6 @@ if __name__ == "__main__":
     print("  Sistem Absensi Face Recognition")
     print("  http://localhost:5000")
     print("  Health: http://localhost:5000/health")
-    print("  Login: admin@local / admin123")
     print("=" * 55)
     app.run(host="0.0.0.0", port=5000,
             debug=os.getenv("FLASK_ENV") == "development",
