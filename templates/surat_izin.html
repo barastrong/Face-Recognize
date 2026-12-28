@@ -11,11 +11,6 @@
   </div>
 </div>
 
-<!-- ringkasan -->
-{% set n_pending = riwayat | selectattr('jenis','eq','Izin')   | list | length %}
-{% set n_sakit   = riwayat | selectattr('jenis','eq','Sakit')  | list | length %}
-{% set n_cuti    = riwayat | selectattr('jenis','eq','Cuti')   | list | length %}
-
 <div class="row g-4">
   <!-- Form ajukan -->
   <div class="col-lg-5">
@@ -97,11 +92,12 @@
           <table class="data-table">
             <thead>
               <tr>
-                <th style="width:16%;">Tanggal</th>
-                <th style="width:12%;">Jenis</th>
+                <th style="width:13%;">Tanggal</th>
+                <th style="width:10%;">Jenis</th>
                 <th>Keterangan</th>
-                <th style="width:14%;">Bukti</th>
-                <th style="width:16%;">Dibuat</th>
+                <th style="width:13%;">Status</th>
+                <th style="width:10%;">Bukti</th>
+                <th style="width:12%;">Dibuat</th>
                 <th style="width:12%;"></th>
               </tr>
             </thead>
@@ -110,11 +106,12 @@
               <tr>
                 <td class="td-muted" style="white-space:nowrap;">{{ r.tanggal }}</td>
                 <td>
-                  {% if r.jenis == 'Sakit' %}
+                  {% set j = (r.jenis or '')|lower %}
+                  {% if j == 'sakit' %}
                   <span class="status-badge" style="background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25);">
                     <i class="bi bi-heart-pulse" style="font-size:.65rem;"></i> Sakit
                   </span>
-                  {% elif r.jenis == 'Cuti' %}
+                  {% elif j == 'cuti' %}
                   <span class="status-badge" style="background:rgba(79,70,229,.12);color:var(--accent);border:1px solid rgba(79,70,229,.25);">
                     <i class="bi bi-calendar-x" style="font-size:.65rem;"></i> Cuti
                   </span>
@@ -126,6 +123,19 @@
                 </td>
                 <td class="td-muted" style="max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
                     title="{{ r.keterangan or '' }}">{{ r.keterangan or '–' }}</td>
+                <td>
+                  {% if r.status == 'approved' %}
+                  <span class="status-badge badge-masuk">Disetujui</span>
+                  {% elif r.status == 'rejected' %}
+                  <span class="status-badge"
+                    style="background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25);">Ditolak</span>
+                  {% else %}
+                  <span class="status-badge badge-karyawan">Menunggu</span>
+                  {% endif %}
+                  {% if r.catatan_admin %}
+                  <div style="font-size:.72rem;color:var(--muted);margin-top:3px;">{{ r.catatan_admin }}</div>
+                  {% endif %}
+                </td>
                 <td class="td-muted text-nowrap" style="white-space:nowrap;">
                   {% if r.bukti_file %}
                   <a href="{{ url_for('serve_izin_bukti', izin_id=r.id) }}"
@@ -139,6 +149,7 @@
                 </td>
                 <td class="td-muted" style="white-space:nowrap;">{{ r.dibuat }}</td>
                 <td class="text-nowrap">
+                  {% if r.status == 'pending' %}
                   <button class="btn-ghost btn-sm-icon" style="padding:4px 8px;font-size:.72rem;"
                           onclick="openEdit({{ r.id }}, '{{ r.tanggal }}', '{{ r.jenis }}', {{ r.keterangan|tojson }})">
                     <i class="bi bi-pencil"></i>
@@ -149,6 +160,9 @@
                       <i class="bi bi-trash"></i>
                     </button>
                   </form>
+                  {% else %}
+                  <span class="td-muted" style="font-size:.75rem;">–</span>
+                  {% endif %}
                 </td>
               </tr>
               {% endfor %}

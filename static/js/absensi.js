@@ -290,6 +290,31 @@
     return c.toDataURL("image/jpeg", 0.9);
   }
 
+  /* Burst kedip untuk liveness: 7 frame @160ms ≈ 1,2 detik (satu siklus kedip).
+     ponytail: angka boleh di-tuning lewat env; kalibrasi ulang kalau kamera lambat. */
+  const BURST_FRAMES = 7, BURST_GAP_MS = 160, BURST_LEAD_MS = 250;
+  function canUseLiveCamera() {
+    const v = document.getElementById("video");
+    return !uploadedDataUrl && !!stream && !!v.srcObject && v.readyState >= 2;
+  }
+  function captureBurstFrame() {
+    const v = document.getElementById("video"), c = document.createElement("canvas");
+    c.width = 360;
+    c.height = Math.round(360 * (v.videoHeight || 480) / (v.videoWidth || 640));
+    const ctx = c.getContext("2d");
+    if (currentFacing === "user") { ctx.translate(c.width, 0); ctx.scale(-1, 1); }
+    ctx.drawImage(v, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.7);
+  }
+  async function captureBurstFrames(n, gapMs) {
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      out.push(captureBurstFrame());
+      if (i < n - 1) await new Promise(r => setTimeout(r, gapMs));
+    }
+    return out;
+  }
+
   /* Tipe toggle */
   function setTipe(t) {
     tipe = t;
@@ -329,7 +354,7 @@
           document.getElementById("btn-reset").classList.add("show");
           document.getElementById("btn-scan").disabled = false;
         } else if (data.recognized && data.liveness && data.liveness.ok === false) {
-          setStatus("error","bi-x-circle","Wajah terlihat statis","Kemungkinan foto/video statis — gerakkan wajah lalu scan ulang");
+          setStatus("error","bi-x-circle","Wajah terlihat statis", data.liveness.reason || "Kemungkinan foto/video statis — gerakkan wajah lalu scan ulang");
           document.getElementById("btn-reset").classList.add("show");
           document.getElementById("btn-scan").disabled = false;
         } else if (data.recognized) {
@@ -363,14 +388,30 @@
 
   async function submitAbsen(b64, locPayload, shiftId) {
     try {
+      let frames = null;
+      if (canUseLiveCamera()) {
+        document.getElementById("result-img").style.display = "none";
+        document.getElementById("video").style.display = "block";
+        setStatus("loading", null, "Verifikasi liveness", "Kedipkan mata saat ini...");
+        await new Promise(r => setTimeout(r, BURST_LEAD_MS));
+        frames = await captureBurstFrames(BURST_FRAMES, BURST_GAP_MS);
+        b64 = captureFrame();
+        setStatus("loading", null, "Memproses wajah.", "Harap tunggu");
+      }
+      const payload = {image:b64, tipe, location:formatCoordLocation(locPayload), shift_id:shiftId, coords:currentCoords, upload:!!uploadedDataUrl};
+      if (frames) payload.frames = frames;
       const resp = await fetch("/api/absen", { method:"POST", headers:{"Content-Type":"application/json"},
-        body: JSON.stringify({image:b64, tipe, location:formatCoordLocation(locPayload), shift_id:shiftId, coords:currentCoords, upload:!!uploadedDataUrl}) });
+        body: JSON.stringify(payload) });
       const data = await resp.json();
       if (data.face_image) { document.getElementById("result-img").src=data.face_image; document.getElementById("result-img").style.display="block"; document.getElementById("video").style.display="none"; }
       if (data.recognized) {
         const ar = data.absen_result;
-        setStatus(ar.success?"success":"warning", ar.success?"bi-check-circle":"bi-exclamation-triangle", data.nama, ar.msg, "Confidence: "+(data.confidence*100).toFixed(1)+"%", locPayload);
-        if (ar.success) { playSuccessSound(); refreshList(); }
+        if (data.liveness && data.liveness.ok === false) {
+          setStatus("error","bi-x-circle","Verifikasi liveness gagal", data.liveness.reason || ar.msg);
+        } else {
+          setStatus(ar.success?"success":"warning", ar.success?"bi-check-circle":"bi-exclamation-triangle", data.nama, ar.msg, "Confidence: "+(data.confidence*100).toFixed(1)+"%", locPayload);
+          if (ar.success) { playSuccessSound(); refreshList(); }
+        }
       } else { setStatus("error","bi-x-circle","Wajah tidak dikenali", data.absen_result?.msg||"Coba lagi"); }
       document.getElementById("btn-reset").classList.add("show");
     } catch { setStatus("error","bi-wifi-off","Gagal terhubung","Server tidak merespons"); document.getElementById("btn-scan").disabled = false; }

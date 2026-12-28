@@ -1,5 +1,5 @@
 ﻿{% extends "base.html" %}
-{% block title %}Absensi Â· Face ID{% endblock %}
+{% block title %}Absensi · Face ID{% endblock %}
 {% block title_short %}<i class="bi bi-clock me-1"></i> Absensi Karyawan{% endblock %}
 
 {% block content %}
@@ -37,11 +37,11 @@
 
     <div class="loc-bar loc-loading" id="loc-bar">
       <div class="loc-spinner" id="loc-spinner"></div>
-      <span class="loc-text" id="loc-text">Mendapatkan lokasiâ€¦</span>
+      <span class="loc-text" id="loc-text">Mendapatkan lokasi…</span>
     </div>
 
     <div class="cam-topbar">
-      <span class="cam-label-txt" id="cam-label">Menginisialisasi kameraâ€¦</span>
+      <span class="cam-label-txt" id="cam-label">Menginisialisasi kamera…</span>
       <button class="btn-switch" id="btn-switch" onclick="switchCamera()">
         <i class="bi bi-arrow-repeat"></i> Balik Kamera
       </button>
@@ -115,7 +115,7 @@
         <div class="shift-opt" data-id="{{ s.id }}" onclick="selectShift(this)">
           <div>
             <div class="shift-opt-name">{{ s.nama_shift }}</div>
-            <div class="shift-opt-time">{{ s.jam_masuk }} â€“ {{ s.jam_pulang }}{% if s.keterangan %} Â· {{ s.keterangan }}{% endif %}</div>
+            <div class="shift-opt-time">{{ s.jam_masuk }} – {{ s.jam_pulang }}{% if s.keterangan %} · {{ s.keterangan }}{% endif %}</div>
           </div>
         </div>
         {% else %}

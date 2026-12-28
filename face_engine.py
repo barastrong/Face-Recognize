@@ -29,6 +29,11 @@ QUALITY_MIN_DIM        = 160
 QUALITY_MIN_BRIGHTNESS = 50
 QUALITY_MAX_BRIGHTNESS = 220
 QUALITY_MIN_SHARPNESS  = 60
+# ponytail: ambang EAR blink heuristik; kalibrasi ulang per kamera/pencahayaan
+LIVENESS_EAR_OPEN       = float(os.getenv("LIVENESS_EAR_OPEN", "0.20"))
+LIVENESS_EAR_DROP       = float(os.getenv("LIVENESS_EAR_DROP", "0.70"))
+LIVENESS_EAR_CLOSED_MAX = float(os.getenv("LIVENESS_EAR_CLOSED_MAX", "0.18"))
+LIVENESS_MAX_FRAMES     = int(os.getenv("LIVENESS_MAX_FRAMES", "10"))
 
 
 def haversine_m(lat1, lon1, lat2, lon2):
@@ -77,6 +82,36 @@ def assess_face_quality(img_bgr) -> dict:
 def frame_signature(img_bgr):
     """Signature 64x64 grayscale float32 untuk deteksi frame statis (liveness)."""
     return cv2.cvtColor(cv2.resize(img_bgr, (64, 64)), cv2.COLOR_BGR2GRAY).astype(np.float32)
+
+
+def _ear(pts) -> float:
+    """Eye Aspect Ratio dari 6 titik mata (landmark 68)."""
+    p = np.asarray(pts, dtype=np.float64)[:, :2]
+    vert = np.linalg.norm(p[1] - p[5]) + np.linalg.norm(p[2] - p[4])
+    hori = 2.0 * np.linalg.norm(p[0] - p[3]) + 1e-9
+    return float(vert / hori)
+
+
+def eye_aspect_ratio(lm68) -> float:
+    pts = np.asarray(lm68, dtype=np.float64)
+    return (_ear(pts[36:42]) + _ear(pts[42:48])) / 2.0
+
+
+def blink_decision(ears: list) -> tuple:
+    """(ok, reason, detail) dari deretan EAR burst frame."""
+    vals = [float(e) for e in ears if e is not None]
+    detail = {
+        'max_ear': round(max(vals), 3) if vals else None,
+        'min_ear': round(min(vals), 3) if vals else None,
+    }
+    if len(vals) < 2:
+        return False, "Wajah tidak terdeteksi stabil. Posisikan wajah di tengah kamera lalu ulangi.", detail
+    mx, mn = max(vals), min(vals)
+    if mx < LIVENESS_EAR_OPEN:
+        return False, "Mata tidak terlihat terbuka. Buka mata lalu kedipkan saat diminta.", detail
+    if mn > min(LIVENESS_EAR_CLOSED_MAX, mx * LIVENESS_EAR_DROP):
+        return False, "Kedipan mata tidak terdeteksi. Kedipkan mata saat diminta lalu ulangi.", detail
+    return True, "Kedipan mata terverifikasi.", detail
 
 # MySQL — satu-satunya sumber data (user, karyawan, absensi)
 DB_HOST     = os.getenv("DB_HOST")
@@ -1073,6 +1108,44 @@ class FaceEngine:
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
         return out
 
+    def blink_liveness(self, frames_bgr) -> dict:
+        """Deteksi kedipan dari burst frame (anti foto/video statis)."""
+        if self.app is None:
+            return {"ok": False, "method": "blink", "frames": len(frames_bgr), "face_frames": 0,
+                    "max_ear": None, "min_ear": None,
+                    "reason": "Mesin pengenalan wajah belum siap."}
+        det = getattr(self.app, "det_model", None)
+        lm  = getattr(self.app, "models", {}).get("landmark_3d_68")
+        ears, face_frames = [], 0
+        for img in frames_bgr:
+            try:
+                if det is not None and lm is not None:
+                    from insightface.app.common import Face
+                    bboxes, kpss = det.detect(img, max_num=1, metric="default")
+                    if bboxes is None or len(bboxes) == 0:
+                        ears.append(None); continue
+                    face = Face(bbox=bboxes[0, :4],
+                                kps=kpss[0] if kpss is not None else None,
+                                det_score=float(bboxes[0][4]))
+                    lm.get(img, face)
+                    lm68 = face["landmark_3d_68"]
+                else:
+                    faces = self.app.get(img)
+                    if not faces:
+                        ears.append(None); continue
+                    lm68 = max(faces, key=lambda f: f.det_score).landmark_3d_68
+                if lm68 is None:
+                    ears.append(None); continue
+                face_frames += 1
+                ears.append(eye_aspect_ratio(lm68))
+            except Exception:
+                ears.append(None)
+        ok, reason, detail = blink_decision(ears)
+        # ponytail: max_num=1, belum anti replay video yang menampilkan kedipan;
+        # tambah challenge acak (senyum/tengok) atau model anti-spoof bila perlu.
+        return {"ok": ok, "method": "blink", "reason": reason,
+                "frames": len(frames_bgr), "face_frames": face_frames, **detail}
+
     def register(self, nip: str, nama: str, divisi_id, images: list, base_url: str = "",
                  karyawan_id: int = None) -> dict:
         if self.app is None:
@@ -1775,7 +1848,7 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
         cur.execute('''
             SELECT karyawan_id, COUNT(*) as jumlah
             FROM izin_sakit
-            WHERE tanggal BETWEEN %s AND %s
+            WHERE tanggal BETWEEN %s AND %s AND status = 'approved'
             GROUP BY karyawan_id
         ''', (tgl_awal, tgl_akhir))
         izin_map = {r['karyawan_id']: int(r['jumlah']) for r in cur.fetchall()}
@@ -1940,66 +2013,108 @@ def get_laporan_gaji(tgl_awal: str, tgl_akhir: str) -> list:
 
 # ── IZIN SAKIT ───────────────────────────────────────────────────────────────
 
-def get_izin_sakit_list(karyawan_id: int = None, tgl_awal: str = None, tgl_akhir: str = None) -> list:
+def _sesuaikan_saldo_izin(cur, karyawan_id: int, tambah: bool):
+    if tambah:
+        cur.execute('''
+            INSERT INTO saldo_cuti (karyawan_id, jatah_cuti, terpakai) VALUES (%s, 12, 1)
+            ON DUPLICATE KEY UPDATE terpakai = terpakai + 1
+        ''', (karyawan_id,))
+    else:
+        cur.execute('UPDATE saldo_cuti SET terpakai = GREATEST(terpakai - 1, 0) WHERE karyawan_id=%s', (karyawan_id,))
+
+
+def get_izin_sakit_list(karyawan_id: int = None, tgl_awal: str = None, tgl_akhir: str = None, status: str = None) -> list:
     try:
         conn = get_db_connection()
         cur  = conn.cursor(pymysql.cursors.DictCursor)
+        where, params = [], []
         if karyawan_id:
-            cur.execute('''
-                SELECT iz.id, iz.karyawan_id, k.nama, k.nip, d.nama AS divisi,
-                       iz.tanggal, iz.jenis, iz.keterangan, iz.bukti_file, iz.dibuat
-                FROM izin_sakit iz JOIN karyawan k ON k.id = iz.karyawan_id
-                LEFT JOIN divisi d ON d.id = k.divisi_id
-                WHERE iz.karyawan_id = %s ORDER BY iz.tanggal DESC
-            ''', (karyawan_id,))
-        elif tgl_awal and tgl_akhir:
-            cur.execute('''
-                SELECT iz.id, iz.karyawan_id, k.nama, k.nip, d.nama AS divisi,
-                       iz.tanggal, iz.jenis, iz.keterangan, iz.bukti_file, iz.dibuat
-                FROM izin_sakit iz JOIN karyawan k ON k.id = iz.karyawan_id
-                LEFT JOIN divisi d ON d.id = k.divisi_id
-                WHERE iz.tanggal BETWEEN %s AND %s ORDER BY iz.tanggal DESC
-            ''', (tgl_awal, tgl_akhir))
-        else:
-            cur.execute('''
-                SELECT iz.id, iz.karyawan_id, k.nama, k.nip, d.nama AS divisi,
-                       iz.tanggal, iz.jenis, iz.keterangan, iz.bukti_file, iz.dibuat
-                FROM izin_sakit iz JOIN karyawan k ON k.id = iz.karyawan_id
-                LEFT JOIN divisi d ON d.id = k.divisi_id
-                ORDER BY iz.tanggal DESC
-            ''')
+            where.append('iz.karyawan_id = %s'); params.append(karyawan_id)
+        if tgl_awal and tgl_akhir:
+            where.append('iz.tanggal BETWEEN %s AND %s'); params.extend([tgl_awal, tgl_akhir])
+        if status:
+            where.append('iz.status = %s'); params.append(status)
+        cur.execute(
+            'SELECT iz.id, iz.karyawan_id, k.nama, k.nip, d.nama AS divisi, '
+            'iz.tanggal, iz.jenis, iz.keterangan, iz.bukti_file, iz.dibuat, '
+            'iz.status, iz.catatan_admin, iz.diproses, iz.diproses_oleh '
+            'FROM izin_sakit iz JOIN karyawan k ON k.id = iz.karyawan_id '
+            'LEFT JOIN divisi d ON d.id = k.divisi_id '
+            + ('WHERE ' + ' AND '.join(where) + ' ' if where else '')
+            + 'ORDER BY iz.tanggal DESC', tuple(params)
+        )
         rows = [dict(r) for r in cur.fetchall()]
         cur.close(); conn.close()
         for r in rows:
-            r['tanggal'] = r['tanggal'].strftime('%Y-%m-%d') if r['tanggal'] else '-'
-            r['dibuat']  = r['dibuat'].strftime('%Y-%m-%d %H:%M') if r['dibuat'] else '-'
+            r['tanggal']  = r['tanggal'].strftime('%Y-%m-%d') if r['tanggal'] else '-'
+            r['dibuat']   = r['dibuat'].strftime('%Y-%m-%d %H:%M') if r['dibuat'] else '-'
+            r['diproses'] = r['diproses'].strftime('%Y-%m-%d %H:%M') if r['diproses'] else '-'
+            r['status']   = r['status'] or 'approved'
         return rows
     except Exception as e:
         print(f'[ERROR] get_izin_sakit_list: {e}')
         return []
 
 
-def tambah_izin_sakit(karyawan_id: int, tanggal: str, jenis: str, keterangan: str = '', bukti_file: str = None) -> dict:
+def tambah_izin_sakit(karyawan_id: int, tanggal: str, jenis: str, keterangan: str = '',
+                      bukti_file: str = None, status: str = 'approved') -> dict:
     try:
         conn = get_db_connection()
         cur  = conn.cursor()
         cur.execute(
-            'INSERT INTO izin_sakit (karyawan_id, tanggal, jenis, keterangan, bukti_file) VALUES (%s, %s, %s, %s, %s)',
-            (karyawan_id, tanggal, jenis, keterangan or None, bukti_file)
+            'INSERT INTO izin_sakit (karyawan_id, tanggal, jenis, keterangan, bukti_file, status) '
+            'VALUES (%s, %s, %s, %s, %s, %s)',
+            (karyawan_id, tanggal, jenis, keterangan or None, bukti_file, status)
         )
         new_id = cur.lastrowid
         cur.execute('SELECT nip FROM karyawan WHERE id = %s', (karyawan_id,))
         row = cur.fetchone()
-        if (jenis or '').strip().lower() == 'izin':
-            cur.execute('''
-                INSERT INTO saldo_cuti (karyawan_id, jatah_cuti, terpakai) VALUES (%s, 12, 1)
-                ON DUPLICATE KEY UPDATE terpakai = terpakai + 1
-            ''', (karyawan_id,))
+        if status == 'approved' and (jenis or '').strip().lower() == 'izin':
+            _sesuaikan_saldo_izin(cur, karyawan_id, True)
         conn.commit(); cur.close(); conn.close()
         if row and row[0]:
-            pesan = f"{jenis.capitalize()} tanggal {tanggal} telah dicatat." + (f" Keterangan: {keterangan}" if keterangan else '')
-            buat_notifikasi_nip(row[0], 'Izin / Sakit Dicatat', pesan, '/surat-izin')
+            if status == 'pending':
+                pesan = f"Pengajuan {(jenis or '').lower()} tanggal {tanggal} menunggu persetujuan admin."
+                buat_notifikasi_nip(row[0], 'Pengajuan Izin / Sakit', pesan, '/surat-izin')
+            else:
+                pesan = f"{(jenis or '').capitalize()} tanggal {tanggal} telah dicatat." + (f" Keterangan: {keterangan}" if keterangan else '')
+                buat_notifikasi_nip(row[0], 'Izin / Sakit Dicatat', pesan, '/surat-izin')
         return {'success': True, 'msg': 'Data izin/sakit berhasil ditambahkan', 'id': new_id}
+    except Exception as e:
+        return {'success': False, 'msg': str(e)}
+
+
+def update_izin_sakit_status(izin_id: int, status: str, catatan: str = '', diproses_oleh: int = None) -> dict:
+    if status not in ('pending', 'approved', 'rejected'):
+        return {'success': False, 'msg': 'Status tidak valid'}
+    try:
+        conn = get_db_connection()
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
+        cur.execute('SELECT karyawan_id, tanggal, jenis, status FROM izin_sakit WHERE id = %s', (izin_id,))
+        row = cur.fetchone()
+        if not row:
+            cur.close(); conn.close()
+            return {'success': False, 'msg': 'Data izin/sakit tidak ditemukan'}
+        lama = row['status'] or 'approved'
+        cur.execute(
+            'UPDATE izin_sakit SET status = %s, catatan_admin = %s, diproses_oleh = %s, diproses = NOW() WHERE id = %s',
+            (status, catatan or None, diproses_oleh, izin_id)
+        )
+        if lama != status and (row['jenis'] or '').strip().lower() == 'izin':
+            if status == 'approved':
+                _sesuaikan_saldo_izin(cur, row['karyawan_id'], True)
+            elif lama == 'approved':
+                _sesuaikan_saldo_izin(cur, row['karyawan_id'], False)
+        cur.execute('SELECT nip FROM karyawan WHERE id = %s', (row['karyawan_id'],))
+        k = cur.fetchone()
+        conn.commit(); cur.close(); conn.close()
+        if k and k.get('nip') and lama != status:
+            tgl = row['tanggal'].strftime('%Y-%m-%d') if row['tanggal'] else '-'
+            label = {'approved': 'disetujui', 'rejected': 'ditolak',
+                     'pending': 'dikembalikan ke menunggu'}[status]
+            pesan = f"Pengajuan {(row['jenis'] or '').lower()} tanggal {tgl} {label}." + (f" Catatan: {catatan}" if catatan else '')
+            buat_notifikasi_nip(k['nip'], 'Status Izin / Sakit', pesan, '/surat-izin')
+        return {'success': True, 'msg': 'Status pengajuan berhasil diperbarui'}
     except Exception as e:
         return {'success': False, 'msg': str(e)}
 
@@ -2007,11 +2122,18 @@ def tambah_izin_sakit(karyawan_id: int, tanggal: str, jenis: str, keterangan: st
 def edit_izin_sakit(izin_id: int, tanggal: str, jenis: str, keterangan: str = '', bukti_file: str = None) -> dict:
     try:
         conn = get_db_connection()
-        cur  = conn.cursor()
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
+        cur.execute('SELECT karyawan_id, jenis, status FROM izin_sakit WHERE id = %s', (izin_id,))
+        old = cur.fetchone()
         cur.execute(
-            'UPDATE izin_sakit SET tanggal=%s, jenis=%s, keterangan=%s, bukti_file=%s WHERE id=%s',
+            'UPDATE izin_sakit SET tanggal=%s, jenis=%s, keterangan=%s, bukti_file=COALESCE(%s, bukti_file) WHERE id=%s',
             (tanggal, jenis, keterangan or None, bukti_file, izin_id)
         )
+        if old and (old['status'] or 'approved') == 'approved':
+            before = (old['jenis'] or '').strip().lower() == 'izin'
+            after  = (jenis or '').strip().lower() == 'izin'
+            if before != after:
+                _sesuaikan_saldo_izin(cur, old['karyawan_id'], after)
         conn.commit(); cur.close(); conn.close()
         return {'success': True, 'msg': 'Data izin/sakit berhasil diupdate'}
     except Exception as e:
@@ -2021,12 +2143,12 @@ def edit_izin_sakit(izin_id: int, tanggal: str, jenis: str, keterangan: str = ''
 def hapus_izin_sakit(izin_id: int) -> dict:
     try:
         conn = get_db_connection()
-        cur = conn.cursor()
-        cur.execute('SELECT karyawan_id, jenis FROM izin_sakit WHERE id=%s', (izin_id,))
+        cur  = conn.cursor(pymysql.cursors.DictCursor)
+        cur.execute('SELECT karyawan_id, jenis, status FROM izin_sakit WHERE id=%s', (izin_id,))
         row = cur.fetchone()
         cur.execute('DELETE FROM izin_sakit WHERE id=%s', (izin_id,))
-        if row and (row[1] or '').strip().lower() == 'izin':
-            cur.execute('UPDATE saldo_cuti SET terpakai = GREATEST(terpakai - 1, 0) WHERE karyawan_id=%s', (row[0],))
+        if row and (row['status'] or 'approved') == 'approved' and (row['jenis'] or '').strip().lower() == 'izin':
+            _sesuaikan_saldo_izin(cur, row['karyawan_id'], False)
         conn.commit(); cur.close(); conn.close()
         return {'success': True, 'msg': 'Data izin/sakit berhasil dihapus'}
     except Exception as e:
@@ -2779,7 +2901,7 @@ def get_tren_kehadiran(tgl_awal: str, tgl_akhir: str, divisi: str = None) -> dic
     kalau data historisnya sudah cukup untuk model statistik.
     """
     rows = get_absensi_range(tgl_awal, tgl_akhir)
-    izin = get_izin_sakit_list(tgl_awal=tgl_awal, tgl_akhir=tgl_akhir)
+    izin = get_izin_sakit_list(tgl_awal=tgl_awal, tgl_akhir=tgl_akhir, status='approved')
     nama_bulan = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des']
 
     def _bulan_kosong(bl):

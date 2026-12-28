@@ -32,6 +32,7 @@ from face_engine import (
     get_lembur_rate_list, upsert_lembur_rate, hapus_lembur_rate,
     get_laporan_gaji,
     get_izin_sakit_list, tambah_izin_sakit, edit_izin_sakit, hapus_izin_sakit,
+    update_izin_sakit_status,
     get_saldo_cuti_list, set_saldo_cuti,
     get_tanggal_data_terawal,
     get_divisi_list, tambah_divisi, edit_divisi, hapus_divisi,
@@ -43,7 +44,7 @@ from face_engine import (
     set_pola_grup_shift, set_anggota_grup_shift, hapus_anggota_grup_shift,
     get_jadwal_grup_4minggu,
     haversine_m, get_geofence_config,
-    assess_face_quality, frame_signature,
+    assess_face_quality, frame_signature, LIVENESS_MAX_FRAMES,
     get_lokasi_list, get_nearest_lokasi, tambah_lokasi, edit_lokasi, hapus_lokasi,
     get_notifikasi, jumlah_notif_belum_dibaca, tandai_notifikasi_dibaca, kirim_pengingat_absensi,
     get_tren_kehadiran,
@@ -56,9 +57,10 @@ _RATE_HITS = defaultdict(deque)
 _LOGIN_FAILS = defaultdict(deque)
 # ponytail: cooldown per-karyawan in-memory per-proses; reset saat restart, pindah DB kalau perlu persisten
 _LAST_SCAN = {}
-# ponytail: frame terakhir per-IP untuk liveness 2-frame; in-memory per-proses, prune kasar saat >1000 IP
+# ponytail: frame terakhir per-IP untuk liveness preview statis; in-memory per-proses, prune kasar saat >1000 IP
 _LAST_PREVIEW = {}
 LIVENESS_MIN_DIFF = float(os.getenv("LIVENESS_MIN_DIFF", "1.2"))
+LIVENESS_ALLOW_UPLOAD = os.getenv("LIVENESS_ALLOW_UPLOAD", "0") == "1"
 
 def _rate_limited(bucket: str, limit: int, window_s: int) -> bool:
     now = time.monotonic()
@@ -553,17 +555,37 @@ def api_absen():
 
     quality = assess_face_quality(img_bgr)
 
-    sig     = frame_signature(img_bgr)
-    client_ip = request.remote_addr or "-"
-    prev_sig  = _LAST_PREVIEW.get(client_ip)
-    if data.get("upload") or prev_sig is None or prev_sig.shape != sig.shape:
-        liveness = {"ok": True, "diff": None}
+    upload_bypass = bool(data.get("upload"))
+    if tipe == "__preview__" or upload_bypass:
+        sig       = frame_signature(img_bgr)
+        client_ip = request.remote_addr or "-"
+        prev_sig  = _LAST_PREVIEW.get(client_ip)
+        if upload_bypass or prev_sig is None or prev_sig.shape != sig.shape:
+            liveness = {"ok": True, "method": "upload" if upload_bypass else "preview", "diff": None}
+        else:
+            diff = float(np.abs(sig - prev_sig).mean())
+            liveness = {"ok": diff >= LIVENESS_MIN_DIFF, "method": "preview", "diff": round(diff, 2),
+                        "reason": "Wajah terlihat statis. Gerakkan wajah lalu scan ulang."}
+        if upload_bypass and not LIVENESS_ALLOW_UPLOAD:
+            liveness = {"ok": False, "method": "upload",
+                        "reason": "Foto upload tidak dapat diverifikasi liveness. Gunakan kamera langsung."}
+        if len(_LAST_PREVIEW) > 1000:
+            _LAST_PREVIEW.clear()
+        _LAST_PREVIEW[client_ip] = sig
     else:
-        diff = float(np.abs(sig - prev_sig).mean())
-        liveness = {"ok": diff >= LIVENESS_MIN_DIFF, "diff": round(diff, 2)}
-    if len(_LAST_PREVIEW) > 1000:
-        _LAST_PREVIEW.clear()
-    _LAST_PREVIEW[client_ip] = sig
+        raw_frames = data.get("frames")
+        frames_bgr = []
+        if isinstance(raw_frames, list):
+            for f in raw_frames[:LIVENESS_MAX_FRAMES]:
+                try:
+                    frames_bgr.append(decode_b64_image(f))
+                except Exception:
+                    continue
+        if len(frames_bgr) < 2:
+            liveness = {"ok": False, "method": "blink", "frames": len(frames_bgr), "face_frames": 0,
+                        "reason": "Verifikasi liveness memerlukan kamera langsung. Tekan Scan Ulang lalu kedipkan mata saat diminta."}
+        else:
+            liveness = engine.blink_liveness(frames_bgr)
 
     result       = engine.recognize(img_bgr)
     out_bgr      = engine.draw_result(img_bgr, result)
@@ -611,7 +633,7 @@ def api_absen():
                             "msg": "Kualitas foto kurang: " + "; ".join(quality["issues"])}
         elif not liveness["ok"]:
             absen_result = {"success": False,
-                            "msg": "Wajah terlihat statis (kemungkinan foto). Gerakkan wajah lalu scan ulang."}
+                            "msg": liveness.get("reason") or "Wajah terlihat statis (kemungkinan foto). Gerakkan wajah lalu scan ulang."}
         elif geo_msg:
             absen_result = {"success": False, "msg": geo_msg}
         else:
@@ -765,7 +787,7 @@ def admin_dashboard():
     _tgl_ini = date.today().isoformat()
     _rows_ini = get_absensi_range(_tgl_ini, _tgl_ini)
     n_lambat_hari = sum(1 for r in _rows_ini if r["status"] not in ("-", "Tepat Waktu", "Anomali Jadwal"))
-    n_izin_hari = len(get_izin_sakit_list(tgl_awal=_tgl_ini, tgl_akhir=_tgl_ini))
+    n_izin_hari = len(get_izin_sakit_list(tgl_awal=_tgl_ini, tgl_akhir=_tgl_ini, status='approved'))
 
     # Rentang tanggal grafik (default 7 hari terakhir, maksimal 31 hari)
     import json as _json
@@ -789,7 +811,7 @@ def admin_dashboard():
         rows = get_absensi_range(_d.isoformat(), _d.isoformat())
         labels_7.append(_d.strftime('%d/%m'))
         data_masuk_7.append(len(rows))
-        izin = get_izin_sakit_list(tgl_awal=_d.isoformat(), tgl_akhir=_d.isoformat())
+        izin = get_izin_sakit_list(tgl_awal=_d.isoformat(), tgl_akhir=_d.isoformat(), status='approved')
         data_izin_7.append(len(izin))
         _d += timedelta(days=1)
 
@@ -805,11 +827,12 @@ def admin_dashboard():
     # Pending requests
     ot_pending = sum(1 for r in get_overtime_requests() if r['status'] == 'pending')
     he_pending = sum(1 for r in get_home_early_requests() if r['status'] == 'pending')
+    iz_pending = sum(1 for r in get_izin_sakit_list() if r['status'] == 'pending')
 
     return render_template("admin/admin_dashboard.html",
         absensi=absensi_hari_ini, karyawan=karyawan,
         n_masuk=n_masuk, n_pulang=n_pulang, total_karyawan=len(karyawan),
-        ot_pending=ot_pending, he_pending=he_pending,
+        ot_pending=ot_pending, he_pending=he_pending, iz_pending=iz_pending,
         chart_labels=_json.dumps(labels_7),
         chart_masuk=_json.dumps(data_masuk_7),
         chart_izin=_json.dumps(data_izin_7),
@@ -832,7 +855,7 @@ def api_admin_dashboard_summary():
         "hadir": sum(1 for a in absensi if a["tipe"] == "masuk"),
         "terlambat": sum(1 for r in rows if r["status"] not in ("-", "Tepat Waktu", "Anomali Jadwal")),
         "pulang": sum(1 for a in absensi if a["tipe"] == "pulang"),
-        "izin": len(get_izin_sakit_list(tgl_awal=tgl, tgl_akhir=tgl)),
+        "izin": len(get_izin_sakit_list(tgl_awal=tgl, tgl_akhir=tgl, status='approved')),
         "total": len(get_karyawan_list()),
         "timestamp": datetime.now().strftime("%H:%M:%S"),
     })
@@ -1896,10 +1919,16 @@ def admin_saldo_cuti():
 def admin_izin_sakit():
     tgl_awal  = request.args.get('dari',   (date.today() - timedelta(days=30)).isoformat())
     tgl_akhir = request.args.get('sampai', date.today().isoformat())
-    data = get_izin_sakit_list(tgl_awal=tgl_awal, tgl_akhir=tgl_akhir)
+    status    = request.args.get('status', '').strip()
+    rows      = get_izin_sakit_list(tgl_awal=tgl_awal, tgl_akhir=tgl_akhir)
+    n_pending  = sum(1 for r in rows if r['status'] == 'pending')
+    n_approved = sum(1 for r in rows if r['status'] == 'approved')
+    n_rejected = sum(1 for r in rows if r['status'] == 'rejected')
+    data = [r for r in rows if r['status'] == status] if status else rows
     return render_template('admin/admin_izin_sakit.html',
         data=data, karyawan=get_karyawan_list(),
-        tgl_awal=tgl_awal, tgl_akhir=tgl_akhir)
+        tgl_awal=tgl_awal, tgl_akhir=tgl_akhir,
+        status=status, n_pending=n_pending, n_approved=n_approved, n_rejected=n_rejected)
 
 
 @app.route('/admin/izin-sakit/tambah', methods=['POST'])
@@ -1935,6 +1964,23 @@ def admin_edit_izin_sakit(izin_id):
 @admin_required
 def admin_hapus_izin_sakit(izin_id):
     r = hapus_izin_sakit(izin_id)
+    flash(r['msg'], 'success' if r['success'] else 'danger')
+    return redirect(url_for('admin_izin_sakit'))
+
+
+@app.route('/admin/izin-sakit/<int:izin_id>/putuskan', methods=['POST'])
+@admin_required
+def admin_putuskan_izin_sakit(izin_id):
+    status  = request.form.get('status', '').strip()
+    catatan = request.form.get('catatan', '').strip()
+    r = update_izin_sakit_status(izin_id, status, catatan, session.get('user_id'))
+    _append_audit_log("admin_update_izin_sakit", {
+        "izin_id": izin_id,
+        "status": status,
+        "catatan": catatan,
+        "updated_by": session.get("user_id"),
+        "success": r['success'],
+    })
     flash(r['msg'], 'success' if r['success'] else 'danger')
     return redirect(url_for('admin_izin_sakit'))
 
@@ -1982,7 +2028,7 @@ def surat_izin_ajukan():
         flash('Tanggal wajib diisi.', 'danger')
         return redirect(url_for('surat_izin'))
     # simpan izin dulu untuk dapat ID, lalu upload buktinya
-    r = tambah_izin_sakit(karyawan_id, tanggal, jenis, keterangan)
+    r = tambah_izin_sakit(karyawan_id, tanggal, jenis, keterangan, status='pending')
     if not r['success']:
         flash(r['msg'], 'danger')
         return redirect(url_for('surat_izin'))
@@ -2004,7 +2050,7 @@ def surat_izin_ajukan():
             flash(str(e), 'danger')
             return redirect(url_for('surat_izin'))
 
-    flash('Pengajuan izin/sakit berhasil diteruskan.', 'success')
+    flash('Pengajuan izin/sakit berhasil dikirim dan menunggu persetujuan admin.', 'success')
     return redirect(url_for('surat_izin'))
 
 
@@ -2020,6 +2066,9 @@ def surat_izin_edit(izin_id):
     row = next((r for r in riwayat if r['id'] == izin_id), None)
     if not row:
         flash('Data tidak ditemukan atau tidak memiliki akses.', 'danger')
+        return redirect(url_for('surat_izin'))
+    if row.get('status') != 'pending':
+        flash('Pengajuan yang sudah diproses admin tidak dapat diubah.', 'danger')
         return redirect(url_for('surat_izin'))
     tanggal     = request.form.get('tanggal', '').strip()
     jenis       = request.form.get('jenis', 'Izin').strip()
@@ -2053,6 +2102,9 @@ def surat_izin_hapus(izin_id):
     row = next((r for r in riwayat if r['id'] == izin_id), None)
     if not row:
         flash('Data tidak ditemukan atau tidak memiliki akses.', 'danger')
+        return redirect(url_for('surat_izin'))
+    if row.get('status') != 'pending':
+        flash('Pengajuan yang sudah diproses admin tidak dapat dihapus.', 'danger')
         return redirect(url_for('surat_izin'))
     # hapus file fisik jika ada
     folder = IZIN_UPLOAD_FOLDER / str(izin_id)

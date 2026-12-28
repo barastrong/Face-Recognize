@@ -13,29 +13,26 @@
   </button>
 </div>
 
-{% set n_izin  = data | selectattr('jenis','eq','izin')  | list | length %}
-{% set n_sakit = data | selectattr('jenis','eq','sakit') | list | length %}
-
 <div class="row g-3 mb-3">
   <div class="col-12 col-sm-4">
     <div class="card metric-card">
-      <div class="metric-icon bg-blue-soft"><i class="bi bi-bandaid"></i></div>
-      <div class="metric-num c-accent">{{ data | length }}</div>
-      <div class="metric-lbl">Total Data</div>
+      <div class="metric-icon bg-amber-soft"><i class="bi bi-hourglass-split"></i></div>
+      <div class="metric-num c-amber">{{ n_pending }}</div>
+      <div class="metric-lbl">Menunggu</div>
     </div>
   </div>
   <div class="col-12 col-sm-4">
     <div class="card metric-card">
-      <div class="metric-icon bg-amber-soft"><i class="bi bi-calendar-x"></i></div>
-      <div class="metric-num c-amber">{{ n_izin }}</div>
-      <div class="metric-lbl">Izin</div>
+      <div class="metric-icon bg-green-soft"><i class="bi bi-check-circle"></i></div>
+      <div class="metric-num c-green">{{ n_approved }}</div>
+      <div class="metric-lbl">Disetujui</div>
     </div>
   </div>
   <div class="col-12 col-sm-4">
     <div class="card metric-card">
-      <div class="metric-icon bg-red-soft"><i class="bi bi-thermometer-half"></i></div>
-      <div class="metric-num c-red">{{ n_sakit }}</div>
-      <div class="metric-lbl">Sakit</div>
+      <div class="metric-icon bg-red-soft"><i class="bi bi-x-circle"></i></div>
+      <div class="metric-num c-red">{{ n_rejected }}</div>
+      <div class="metric-lbl">Ditolak</div>
     </div>
   </div>
 </div>
@@ -52,6 +49,7 @@
         <label class="form-label" style="font-size:.78rem;">Sampai</label>
         <input type="date" name="sampai" value="{{ tgl_akhir }}" class="form-input" style="width:150px;color-scheme:black;color:#000;">
       </div>
+      {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
       <button type="submit" class="btn-accent"><i class="bi bi-search"></i> Filter</button>
     </form>
   </div>
@@ -60,8 +58,18 @@
 <!-- Tabel -->
 <div class="card">
   <div class="card-body">
-    <div class="card-header-custom">
+    <div class="card-header-custom flex-wrap gap-2">
       <div class="card-title-text"><i class="bi bi-table"></i> Data Izin & Sakit</div>
+      <div class="d-flex gap-2 flex-wrap">
+        <a href="{{ url_for('admin_izin_sakit', dari=tgl_awal, sampai=tgl_akhir) }}"
+          class="btn-sm-icon text-decoration-none {% if not status %}btn-accent{% else %}btn-ghost{% endif %}">Semua</a>
+        <a href="{{ url_for('admin_izin_sakit', dari=tgl_awal, sampai=tgl_akhir, status='pending') }}"
+          class="btn-sm-icon text-decoration-none {% if status=='pending' %}btn-accent{% else %}btn-ghost{% endif %}">Menunggu</a>
+        <a href="{{ url_for('admin_izin_sakit', dari=tgl_awal, sampai=tgl_akhir, status='approved') }}"
+          class="btn-sm-icon text-decoration-none {% if status=='approved' %}btn-accent{% else %}btn-ghost{% endif %}">Disetujui</a>
+        <a href="{{ url_for('admin_izin_sakit', dari=tgl_awal, sampai=tgl_akhir, status='rejected') }}"
+          class="btn-sm-icon text-decoration-none {% if status=='rejected' %}btn-accent{% else %}btn-ghost{% endif %}">Ditolak</a>
+      </div>
     </div>
     <div class="table-wrap">
       <table class="data-table">
@@ -76,6 +84,7 @@
             <th>Jenis</th>
             <th>Keterangan</th>
             <th>Dibuat</th>
+            <th>Status</th>
             <th>Aksi</th>
           </tr>
         </thead>
@@ -99,9 +108,14 @@
             <td class="td-muted">{{ r.divisi or '-' }}</td>
             <td style="white-space:nowrap;">{{ r.tanggal }}</td>
             <td>
-              {% if r.jenis == 'sakit' %}
+              {% set j = (r.jenis or '')|lower %}
+              {% if j == 'sakit' %}
               <span class="status-badge" style="background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25);">
                 <i class="bi bi-thermometer-half"></i> Sakit
+              </span>
+              {% elif j == 'cuti' %}
+              <span class="status-badge" style="background:rgba(79,70,229,.12);color:var(--accent);border:1px solid rgba(79,70,229,.25);">
+                <i class="bi bi-calendar-x"></i> Cuti
               </span>
               {% else %}
               <span class="status-badge badge-karyawan">
@@ -113,9 +127,26 @@
               title="{{ r.keterangan or '' }}">{{ r.keterangan or '-' }}</td>
             <td class="td-muted" style="white-space:nowrap;">{{ r.dibuat }}</td>
             <td>
+              {% if r.status == 'approved' %}
+              <span class="status-badge badge-masuk">Disetujui</span>
+              {% elif r.status == 'rejected' %}
+              <span class="status-badge"
+                style="background:rgba(239,68,68,.12);color:var(--red);border:1px solid rgba(239,68,68,.25);">Ditolak</span>
+              {% else %}
+              <span class="status-badge badge-karyawan">Menunggu</span>
+              {% endif %}
+              {% if r.catatan_admin %}
+              <div style="font-size:.72rem;color:var(--muted);margin-top:3px;">{{ r.catatan_admin }}</div>
+              {% endif %}
+            </td>
+            <td>
               <div class="d-flex gap-1">
+                <button type="button" class="btn-ghost btn-sm-icon" title="Review pengajuan"
+                  onclick="openReview({{ r.id }}, {{ r.nama|tojson }}, {{ r.tanggal|tojson }}, {{ r.jenis|tojson }}, {{ r.status|tojson }}, {{ (r.catatan_admin or '')|tojson }})">
+                  <i class="bi bi-clipboard-check"></i>
+                </button>
                 <button type="button" class="btn-ghost btn-sm-icon"
-                  onclick="openEdit({{ r.id }}, '{{ r.tanggal }}', '{{ r.jenis }}', '{{ (r.keterangan or '')|e }}')">
+                  onclick="openEdit({{ r.id }}, {{ r.tanggal|tojson }}, {{ r.jenis|tojson }}, {{ (r.keterangan or '')|tojson }})">
                   <i class="bi bi-pencil"></i>
                 </button>
                 <form method="POST" action="/admin/izin-sakit/hapus/{{ r.id }}"
@@ -129,7 +160,7 @@
           </tr>
           {% else %}
           <tr>
-            <td colspan="10" class="text-center" style="color:var(--muted);padding:32px;">Tidak ada data</td>
+            <td colspan="11" class="text-center" style="color:var(--muted);padding:32px;">Tidak ada data</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -201,11 +232,45 @@
             <select id="edit-jenis" name="jenis" class="form-input" required>
               <option value="izin">Izin</option>
               <option value="sakit">Sakit</option>
+              <option value="cuti">Cuti</option>
             </select>
           </div>
           <div class="mb-1">
             <label class="form-label">Keterangan (opsional)</label>
             <textarea id="edit-keterangan" name="keterangan" class="form-input" rows="2"></textarea>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-ghost" data-bs-dismiss="modal">Batal</button>
+          <button type="submit" class="btn-accent"><i class="bi bi-save"></i> Simpan</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- Modal Review -->
+<div class="modal fade" id="modalReview" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <form id="modal-form-review" method="POST">
+        <div class="modal-header">
+          <h5 class="modal-title"><i class="bi bi-clipboard-check c-accent"></i> Review Pengajuan Izin / Sakit</h5>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+        </div>
+        <div class="modal-body">
+          <div id="review-info" style="font-size:.82rem;color:var(--muted);margin-bottom:16px;"></div>
+          <div class="mb-3">
+            <label class="form-label">Keputusan</label>
+            <select name="status" id="review-status" class="form-input" required>
+              <option value="approved">✅ Setujui</option>
+              <option value="rejected">❌ Tolak</option>
+              <option value="pending">⏳ Kembalikan ke Menunggu</option>
+            </select>
+          </div>
+          <div class="mb-1">
+            <label class="form-label">Catatan Admin (opsional)</label>
+            <textarea name="catatan" id="review-catatan" class="form-input" rows="2" placeholder="Catatan untuk karyawan…"></textarea>
           </div>
         </div>
         <div class="modal-footer">
